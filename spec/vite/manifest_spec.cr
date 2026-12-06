@@ -177,4 +177,31 @@ describe Vite::Manifest do
       manifest.hash.should eq(Digest::SHA256.hexdigest(raw))
     end
   end
+
+  describe "edge cases" do
+    it "handles empty manifests cleanly and formats EntryNotFoundError with (none)" do
+      manifest = Vite::Manifest.from_json("{}")
+
+      err = expect_raises(Vite::EntryNotFoundError, /\(none\)/) do
+        manifest["src/main.ts"]
+      end
+      err.available_entries.should be_empty
+    end
+
+    it "detects .css files with query strings, fragments, and uppercase without allocation" do
+      json = <<-JSON
+        {
+          "src/a.css": { "file": "assets/a.CSS?v=1#top", "isEntry": true },
+          "src/b.css": { "file": "assets/b.css#frag", "isEntry": true },
+          "src/c.js": { "file": "assets/café-1234.js", "isEntry": true }
+        }
+        JSON
+
+      manifest = Vite::Manifest.from_json(json)
+      manifest["src/a.css"].css_file?.should be_true
+      manifest["src/b.css"].css_file?.should be_true
+      manifest["src/c.js"].css_file?.should be_false
+      manifest["src/c.js"].file.should eq("assets/café-1234.js")
+    end
+  end
 end

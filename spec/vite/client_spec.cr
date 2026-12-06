@@ -344,6 +344,120 @@ describe Vite::Client do
 
       bool_header = client.preload_header("src/main.tsx", crossorigin: true)
       (bool_header || "").should contain("; rel=modulepreload; as=script; crossorigin")
+
+      no_co_header = client.preload_header("src/main.tsx", crossorigin: false)
+      (no_co_header || "").should_not contain("crossorigin")
+    end
+
+    it "rejects unsafe CR/LF characters in crossorigin or Link values" do
+      client = Vite::Client.new do |config|
+        config.mode = Vite::Mode::Production
+        config.manifest_path = fixture_path("vite8_manifest.json")
+      end
+
+      expect_raises(ArgumentError, /unsafe/) do
+        client.preload_header("src/main.tsx", crossorigin: "anonymous\r\nX-Injected: 1")
+      end
+
+      bad_manifest = Vite::Manifest.from_json(
+        %({"src/main.ts": {"file": "assets/main.js", "isEntry": true, "css": ["assets/bad>style.css"]}})
+      )
+      bad_client = Vite::Client.new(Vite::Config.new(mode: Vite::Mode::Production), manifest: bad_manifest)
+      expect_raises(Vite::Error, /Unsafe characters/) do
+        bad_client.preload_header("src/main.ts")
+      end
+    end
+  end
+
+  describe "hot file edge cases and validation" do
+    it "reads the first non-empty line from a multiline hot file" do
+      with_temp_dir do |dir|
+        File.write(File.join(dir, "hot"), "\nhttp://localhost:5175/\n# trailing comment\n")
+        client = Vite::Client.new(Vite::Config.new(public_dir: dir))
+
+        client.dev?.should be_true
+        client.dev_server_url.should eq("http://localhost:5175")
+      end
+    end
+
+    it "rejects non-HTTP or control-character URLs in hot file" do
+      with_temp_dir do |dir|
+        File.write(File.join(dir, "hot"), "javascript:alert(1)\n")
+        client = Vite::Client.new(Vite::Config.new(public_dir: dir))
+
+        expect_raises(Vite::Error, /Invalid Vite hot file URL/) { client.dev? }
+      end
+    end
+  end
+
+  describe "crossorigin overrides and per-tag-type attributes" do
+    it "allows per-call crossorigin: false to override config.crossorigin" do
+      client = Vite::Client.new do |config|
+        config.mode = Vite::Mode::Production
+        config.manifest_path = fixture_path("vite8_manifest.json")
+        config.crossorigin = "anonymous"
+      end
+
+      client.tags("src/main.tsx", crossorigin: false).should_not contain("crossorigin")
+    end
+
+    it "applies script_attributes, style_attributes, and preload_attributes with per-call override" do
+      client = Vite::Client.new do |config|
+        config.mode = Vite::Mode::Production
+        config.manifest_path = fixture_path("vite8_manifest.json")
+        config.script_attributes = {"defer" => "", "data-role" => "app"}
+        config.style_attributes = {"media" => "screen"}
+        config.preload_attributes = {"data-preload" => "yes"}
+      end
+
+      output = client.tags("src/main.tsx")
+      lines = output.split('\n')
+
+      lines[0].should contain(%(<link rel="stylesheet" href="/build/assets/main-5UjPuW-k.css" media="screen">))
+      lines[3].should eq(%(<script type="module" src="/build/assets/main-BRBmoGS9.js" defer data-role="app"></script>))
+      lines[4].should eq(
+        %(<link rel="modulepreload" href="/build/assets/vendor-C9x2k1aP.js" data-preload="yes">)
+      )
+
+      overridden = client.script_tags("src/main.tsx", attributes: {"data-role" => "override"})
+      overridden.should eq(
+        %(<script type="module" src="/build/assets/main-BRBmoGS9.js" defer data-role="override"></script>)
+      )
+    end
+  end
+
+  describe "#content and #content?" do
+    it "reads compiled asset contents safely and guards against path traversal" do
+      with_temp_dir do |dir|
+        out_dir = File.join(dir, "build", "assets")
+        Dir.mkdir_p(out_dir)
+        File.write(File.join(out_dir, "app-1234.css"), "body { color: #000; }\n")
+        File.write(File.join(dir, "secret.txt"), "top-secret")
+
+        manifest = Vite::Manifest.from_json(<<-JSON)
+          {
+            "src/app.css": { "file": "assets/app-1234.css", "isEntry": true },
+            "src/missing.css": { "file": "assets/missing.css", "isEntry": true },
+            "src/evil.txt": { "file": "../secret.txt", "isEntry": true }
+          }
+          JSON
+
+        client = Vite::Client.new(manifest: manifest) do |config|
+          config.mode = Vite::Mode::Production
+          config.public_dir = dir
+          config.build_dir = "build"
+        end
+
+        client.content("src/app.css").should eq("body { color: #000; }\n")
+        client.content?("src/app.css").should eq("body { color: #000; }\n")
+        client.content?("src/missing.css").should be_nil
+        client.content?("src/absent.css").should be_nil
+
+        expect_raises(Vite::Error, /not found on disk/) { client.content("src/missing.css") }
+        expect_raises(Vite::EntryNotFoundError) { client.content("src/absent.css") }
+        expect_raises(Vite::Error, /escapes build directory/) { client.content("src/evil.txt") }
+        expect_raises(Vite::Error, /escapes build directory/) { client.content?("src/evil.txt") }
+      end
     end
   end
 
@@ -351,26 +465,35 @@ describe Vite::Client do
     it "configures and delegates safely" do
       Vite::VERSION.should eq("0.2.0")
 
-      embedded = Vite::Manifest.from_file(fixture_path("vite8_manifest.json"))
-      Vite.configure(manifest: embedded) do |config|
-        config.mode = Vite::Mode::Production
-        config.manifest_path = "/nonexistent/not-read.json"
-      end
+      with_temp_dir do |dir|
+        out_dir = File.join(dir, "build", "assets")
+        Dir.mkdir_p(out_dir)
+        File.write(File.join(out_dir, "main-BRBmoGS9.js"), "console.log('ok');")
 
-      Vite.dev?.should be_false
-      Vite.manifest_hash.should eq(embedded.hash)
-      Vite.asset_path("src/main.tsx").should eq("/build/assets/main-BRBmoGS9.js")
-      Vite.asset_path?("src/main.tsx").should eq("/build/assets/main-BRBmoGS9.js")
-      Vite.asset_path?("src/missing.tsx").should be_nil
-      Vite.tags("src/main.tsx").should contain("/build/assets/main-BRBmoGS9.js")
-      Vite.tags.should eq("")
-      Vite.stylesheet_tags("src/main.tsx").should contain("main-5UjPuW-k.css")
-      Vite.script_tags("src/main.tsx").should contain("main-BRBmoGS9.js")
-      Vite.preload_tags("src/main.tsx").should contain("shared-B7PI925R.js")
-      (Vite.preload_header("src/main.tsx") || "").should contain("rel=modulepreload; as=script")
-      Vite.preload_header.should be_nil
-      Vite.css_paths("src/main.tsx").size.should eq(3)
-      Vite.asset_paths("src/main.tsx").size.should eq(3)
+        embedded = Vite::Manifest.from_file(fixture_path("vite8_manifest.json"))
+        Vite.configure(manifest: embedded) do |config|
+          config.mode = Vite::Mode::Production
+          config.public_dir = dir
+          config.manifest_path = "/nonexistent/not-read.json"
+        end
+
+        Vite.dev?.should be_false
+        Vite.manifest_hash.should eq(embedded.hash)
+        Vite.asset_path("src/main.tsx").should eq("/build/assets/main-BRBmoGS9.js")
+        Vite.asset_path?("src/main.tsx").should eq("/build/assets/main-BRBmoGS9.js")
+        Vite.asset_path?("src/missing.tsx").should be_nil
+        Vite.content("src/main.tsx").should eq("console.log('ok');")
+        Vite.content?("src/missing.tsx").should be_nil
+        Vite.tags("src/main.tsx").should contain("/build/assets/main-BRBmoGS9.js")
+        Vite.tags.should eq("")
+        Vite.stylesheet_tags("src/main.tsx").should contain("main-5UjPuW-k.css")
+        Vite.script_tags("src/main.tsx").should contain("main-BRBmoGS9.js")
+        Vite.preload_tags("src/main.tsx").should contain("shared-B7PI925R.js")
+        (Vite.preload_header("src/main.tsx") || "").should contain("rel=modulepreload; as=script")
+        Vite.preload_header.should be_nil
+        Vite.css_paths("src/main.tsx").size.should eq(3)
+        Vite.asset_paths("src/main.tsx").size.should eq(3)
+      end
     end
   end
 end

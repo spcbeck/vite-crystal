@@ -30,7 +30,20 @@ module Vite
 
     # Returns `true` if the emitted `file` for this chunk is a CSS stylesheet.
     def css_file? : Bool
-      file.split('?', 2).first.downcase.ends_with?(".css")
+      slice = file.to_slice
+      len = slice.size
+      idx = 0
+      while idx < len
+        byte = slice.unsafe_fetch(idx)
+        break if byte == '?'.ord || byte == '#'.ord
+        idx += 1
+      end
+      return false if idx < 4
+
+      slice.unsafe_fetch(idx - 4) == '.'.ord &&
+        (slice.unsafe_fetch(idx - 3) | 0x20_u8) == 'c'.ord &&
+        (slice.unsafe_fetch(idx - 2) | 0x20_u8) == 's'.ord &&
+        (slice.unsafe_fetch(idx - 1) | 0x20_u8) == 's'.ord
     end
   end
 end

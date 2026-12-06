@@ -34,6 +34,9 @@ module Vite
     property? preload : Bool
     property? integrity : Bool
     property crossorigin : (String | Bool)?
+    property script_attributes : Hash(String, String)?
+    property style_attributes : Hash(String, String)?
+    property preload_attributes : Hash(String, String)?
 
     def initialize(
       @mode : Mode = Mode::Auto,
@@ -48,6 +51,9 @@ module Vite
       @preload : Bool = true,
       @integrity : Bool = true,
       @crossorigin : (String | Bool)? = nil,
+      @script_attributes : Hash(String, String)? = nil,
+      @style_attributes : Hash(String, String)? = nil,
+      @preload_attributes : Hash(String, String)? = nil,
     )
     end
 
@@ -70,6 +76,12 @@ module Vite
       else
         File.join(@public_dir, build, ".vite", "manifest.json")
       end
+    end
+
+    # Returns the output directory on disk (`<public_dir>/<build_dir>` or `<public_dir>`).
+    def resolved_out_dir : String
+      build = normalized_build_dir
+      build.empty? ? @public_dir : File.join(@public_dir, build)
     end
 
     # Returns the `hot` file path on disk, defaulting to `<public_dir>/hot`.

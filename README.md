@@ -231,6 +231,40 @@ if link = Vite.preload_header("src/main.tsx")
 end
 ```
 
+### Inlining Compiled Assets (`content` / `content?`) & Per-Tag Attributes
+
+Inline compiled CSS or SVG assets directly from disk (guarded against path traversal outside `<public_dir>/<build_dir>`):
+
+```crystal
+critical_css = Vite.content("src/styles/critical.css")
+optional_svg = Vite.content?("src/assets/icon.svg")
+```
+
+Set default HTML attributes per tag type without affecting other tag types:
+
+```crystal
+Vite.configure do |config|
+  config.script_attributes = {"defer" => "", "data-turbo-track" => "reload"}
+  config.style_attributes = {"media" => "screen"}
+  config.preload_attributes = {"data-preload" => "true"}
+end
+```
+
+### Opt-in Dev Reverse-Proxy Middleware (`require "vite/proxy"`)
+
+If you prefer serving Vite dev requests through your Crystal backend origin without CORS configuration, require `"vite/proxy"` and mount `Vite::DevProxy`:
+
+```crystal
+require "http/server"
+require "vite"
+require "vite/proxy"
+
+server = HTTP::Server.new([Vite::DevProxy.new]) do |context|
+  context.response.content_type = "text/html; charset=utf-8"
+  context.response.print(Vite.tags("src/main.ts"))
+end
+```
+
 ## Configuration Options
 
 | Property         | Default                   | Description |
@@ -247,6 +281,9 @@ end
 | `preload`        | `true`                    | Emit `<link rel="modulepreload">` tags for statically imported chunks in production. |
 | `integrity`      | `true`                    | Emit SRI `integrity` attributes in production when present in the manifest. |
 | `crossorigin`    | `nil`                     | Default `crossorigin` attribute (`true`, `"anonymous"`, `"use-credentials"`, or `nil`). |
+| `script_attributes` | `nil`                  | Default HTML attributes merged onto `<script type="module">` tags. |
+| `style_attributes` | `nil`                   | Default HTML attributes merged onto `<link rel="stylesheet">` tags. |
+| `preload_attributes` | `nil`                 | Default HTML attributes merged onto `<link rel="modulepreload">` tags. |
 
 ## API Overview
 
@@ -260,9 +297,11 @@ All helpers exist on both `Vite` (module façade) and `Vite::Client` (instance).
 - `preload_tags(*entries, ...)` *(prod only)*
 - `preload_header(*entries, crossorigin: nil)` *(prod only)*
 - `asset_path(entry)` / `asset_path?(entry)`
+- `content(entry)` / `content?(entry)`
 - `css_paths(*entries)`
 - `asset_paths(*entries)`
 - `load_manifest!` / `reload!` / `manifest` / `manifest_hash` / `dev?` / `dev_server_url`
+- `Vite::DevProxy` *(opt-in via `require "vite/proxy"`)*
 
 ## Framework Integrations
 
@@ -289,13 +328,11 @@ struct HomePage
   ECR.def_to_s "views/layout.ecr"
 end
 
-app_handler = ->(context : HTTP::Server::Context) do
+static_handler = HTTP::StaticFileHandler.new("public", directory_listing: false)
+server = HTTP::Server.new([static_handler]) do |context|
   context.response.content_type = "text/html; charset=utf-8"
   HomePage.new("My App", "req-nonce-123").to_s(context.response)
 end
-
-static_handler = HTTP::StaticFileHandler.new("public", directory_listing: false)
-server = HTTP::Server.new([static_handler, app_handler])
 server.bind_tcp(3000)
 server.listen
 ```

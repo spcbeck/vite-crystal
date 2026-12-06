@@ -79,4 +79,11 @@ describe Vite::Config do
       Vite::Config.new(asset_host: "   ").normalized_asset_host.should be_nil
     end
   end
+
+  describe "#resolved_out_dir" do
+    it "combines public_dir and normalized build_dir" do
+      Vite::Config.new.resolved_out_dir.should eq("public/build")
+      Vite::Config.new(public_dir: "dist", build_dir: "/").resolved_out_dir.should eq("dist")
+    end
+  end
 end

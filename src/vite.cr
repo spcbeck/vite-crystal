@@ -403,6 +403,20 @@ module Vite
     client.asset_path?(entry)
   end
 
+  # Reads the compiled output file for `entry` from disk using the default client.
+  #
+  # Raises `EntryNotFoundError` if `entry` is absent from the manifest.
+  # Raises `Vite::Error` if the file escapes the build directory or is missing on disk.
+  def self.content(entry : String) : String
+    client.content(entry)
+  end
+
+  # Reads the compiled output file for `entry` from disk using the default client,
+  # returning `nil` if `entry` is absent or missing on disk.
+  def self.content?(entry : String) : String?
+    client.content?(entry)
+  end
+
   # :ditto:
   def self.css_paths : Array(String)
     [] of String

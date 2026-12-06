@@ -6,9 +6,9 @@ module Vite
   module TagBuilder
     CSS_EXTENSIONS = Set{".css", ".scss", ".sass", ".less", ".styl", ".stylus", ".pcss", ".postcss"}
 
-    # Returns `true` if `path` has a stylesheet extension (ignoring query strings).
+    # Returns `true` if `path` has a stylesheet extension (ignoring query strings and fragments).
     def self.css_entry?(path : String) : Bool
-      ext = File.extname(path.split('?', 2).first).downcase
+      ext = File.extname(path.split(/[?#]/, 2).first).downcase
       CSS_EXTENSIONS.includes?(ext)
     end
 

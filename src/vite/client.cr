@@ -25,17 +25,25 @@ module Vite
     @manifest = Atomic(Manifest?).new(nil)
     @manifest_lock = Sync::Mutex.new
     @manifest_path : String
+    @out_dir : String
     @hot_file : String
     @dev_server_url : String
     @dev_base_prefix : String
     @prod_url_prefix : String
+    @script_attributes : Hash(String, String)?
+    @style_attributes : Hash(String, String)?
+    @preload_attributes : Hash(String, String)?
 
     def initialize(config : Config = Config.new, manifest : Manifest? = nil)
       @config = config.dup
       @manifest = Atomic(Manifest?).new(manifest)
       @manifest_path = @config.resolved_manifest_path
+      @out_dir = File.expand_path(@config.resolved_out_dir)
       @hot_file = @config.resolved_hot_file
       @dev_server_url = @config.normalized_dev_server_url
+      @script_attributes = @config.script_attributes.try(&.dup)
+      @style_attributes = @config.style_attributes.try(&.dup)
+      @preload_attributes = @config.preload_attributes.try(&.dup)
 
       base = @config.normalized_base_path
       build = @config.normalized_build_dir
@@ -231,7 +239,8 @@ module Vite
     ) : Nil
       return unless origin = resolve_dev_origin
       effective_crossorigin = crossorigin.nil? ? @config.crossorigin : crossorigin
-      TagBuilder.script_tag(io, dev_url(origin, "@vite/client"), nonce, effective_crossorigin, attributes)
+      merged = merge_attributes(@script_attributes, attributes)
+      TagBuilder.script_tag(io, dev_url(origin, "@vite/client"), nonce, effective_crossorigin, merged)
     end
 
     # Emits the React Refresh preamble `<script>` in dev mode, or an empty string in production.
@@ -447,6 +456,7 @@ module Vite
       return if entries.empty? || !resolve_dev_origin.nil?
 
       effective_crossorigin = crossorigin.nil? ? @config.crossorigin : crossorigin
+      merged = merge_attributes(@preload_attributes, attributes)
       current_manifest = manifest
       files = if entry = single_entry(entries)
                 current_manifest.resolved_entry(entry).preloads
@@ -463,7 +473,7 @@ module Vite
             file,
             nonce,
             effective_crossorigin,
-            attributes,
+            merged,
             integrity: resolve_integrity(current_manifest, file)
           )
         end
@@ -479,6 +489,7 @@ module Vite
     # and statically imported JS chunks (`rel=modulepreload; as=script`) in production.
     #
     # Returns `nil` in dev mode or when `entries` have no stylesheets or preloads.
+    # Raises `ArgumentError` if `crossorigin` contains CR/LF characters.
     #
     # ## Example
     #
@@ -495,11 +506,15 @@ module Vite
     def preload_header(entries : Enumerable(String), crossorigin : (String | Bool)? = nil) : String?
       return if entries.empty? || !resolve_dev_origin.nil?
 
+      effective_crossorigin = crossorigin.nil? ? @config.crossorigin : crossorigin
+      if effective_crossorigin.is_a?(String) && unsafe_header_value?(effective_crossorigin)
+        raise ArgumentError.new("Invalid crossorigin header attribute: contains unsafe characters")
+      end
+
       current_manifest = manifest
       css_files, js_files = resolve_header_files(current_manifest, entries)
       return if css_files.empty? && js_files.empty?
 
-      effective_crossorigin = crossorigin.nil? ? @config.crossorigin : crossorigin
       String.build(256) do |io|
         wrote = false
         css_files.each do |file|
@@ -509,6 +524,31 @@ module Vite
           wrote = append_preload_link(io, wrote, file, "modulepreload", "script", effective_crossorigin)
         end
       end
+    end
+
+    # Reads the compiled output file for `entry` from disk (e.g. for inlining critical CSS or SVG).
+    #
+    # Raises `EntryNotFoundError` if `entry` is absent from the manifest.
+    # Raises `Vite::Error` if the file escapes the build directory or does not exist on disk.
+    def content(entry : String) : String
+      path = safe_output_path(manifest[entry].file)
+      begin
+        File.read(path)
+      rescue File::NotFoundError
+        raise Error.new("Vite asset file not found on disk: #{path.inspect}")
+      end
+    end
+
+    # Reads the compiled output file for `entry` from disk, returning `nil` if `entry`
+    # is absent from the manifest or the output file does not exist on disk.
+    #
+    # Raises `Vite::Error` if the resolved file escapes the configured output directory.
+    def content?(entry : String) : String?
+      return unless chunk = manifest[entry]?
+      path = safe_output_path(chunk.file)
+      File.read(path)
+    rescue File::NotFoundError
+      nil
     end
 
     # Resolves the URL path for a single entrypoint or static asset.
@@ -610,7 +650,13 @@ module Vite
       end
 
       wrote = next_tag(io, wrote) do
-        TagBuilder.script_tag(io, dev_url(origin, "@vite/client"), nonce, crossorigin, attributes)
+        TagBuilder.script_tag(
+          io,
+          dev_url(origin, "@vite/client"),
+          nonce,
+          crossorigin,
+          merge_attributes(@script_attributes, attributes)
+        )
       end
 
       if entry = single_entry(entries)
@@ -632,9 +678,9 @@ module Vite
     ) : Nil
       url = dev_url(origin, entry)
       if TagBuilder.css_entry?(entry)
-        TagBuilder.stylesheet_tag(io, url, nonce, crossorigin, attributes)
+        TagBuilder.stylesheet_tag(io, url, nonce, crossorigin, merge_attributes(@style_attributes, attributes))
       else
-        TagBuilder.script_tag(io, url, nonce, crossorigin, attributes)
+        TagBuilder.script_tag(io, url, nonce, crossorigin, merge_attributes(@script_attributes, attributes))
       end
     end
 
@@ -646,11 +692,12 @@ module Vite
       crossorigin : (String | Bool)?,
       attributes : Hash(String, String)?,
     ) : Nil
+      merged = merge_attributes(@style_attributes, attributes)
       wrote = false
       deduplicate(entries).each do |entry|
         next unless TagBuilder.css_entry?(entry)
         wrote = next_tag(io, wrote) do
-          TagBuilder.stylesheet_tag(io, dev_url(origin, entry), nonce, crossorigin, attributes)
+          TagBuilder.stylesheet_tag(io, dev_url(origin, entry), nonce, crossorigin, merged)
         end
       end
     end
@@ -663,11 +710,12 @@ module Vite
       crossorigin : (String | Bool)?,
       attributes : Hash(String, String)?,
     ) : Nil
+      merged = merge_attributes(@script_attributes, attributes)
       wrote = false
       entries.each do |entry|
         next if TagBuilder.css_entry?(entry)
         wrote = next_tag(io, wrote) do
-          TagBuilder.script_tag(io, dev_url(origin, entry), nonce, crossorigin, attributes)
+          TagBuilder.script_tag(io, dev_url(origin, entry), nonce, crossorigin, merged)
         end
       end
     end
@@ -700,17 +748,20 @@ module Vite
       resolved = current_manifest.resolved_entry(entry)
       wrote = false
 
-      resolved.css.each do |file|
-        wrote = next_tag(io, wrote) do
-          TagBuilder.stylesheet_tag_with_prefix(
-            io,
-            @prod_url_prefix,
-            file,
-            nonce,
-            crossorigin,
-            attributes,
-            integrity: resolve_integrity(current_manifest, file)
-          )
+      unless resolved.css.empty?
+        style_attrs = merge_attributes(@style_attributes, attributes)
+        resolved.css.each do |file|
+          wrote = next_tag(io, wrote) do
+            TagBuilder.stylesheet_tag_with_prefix(
+              io,
+              @prod_url_prefix,
+              file,
+              nonce,
+              crossorigin,
+              style_attrs,
+              integrity: resolve_integrity(current_manifest, file)
+            )
+          end
         end
       end
 
@@ -722,13 +773,14 @@ module Vite
             resolved.chunk.file,
             nonce,
             crossorigin,
-            attributes,
+            merge_attributes(@script_attributes, attributes),
             integrity: resolve_integrity(current_manifest, resolved.chunk.file)
           )
         end
       end
 
-      if use_preload
+      if use_preload && !resolved.preloads.empty?
+        preload_attrs = merge_attributes(@preload_attributes, attributes)
         resolved.preloads.each do |file|
           wrote = next_tag(io, wrote) do
             TagBuilder.preload_tag_with_prefix(
@@ -737,7 +789,7 @@ module Vite
               file,
               nonce,
               crossorigin,
-              attributes,
+              preload_attrs,
               integrity: resolve_integrity(current_manifest, file)
             )
           end
@@ -755,6 +807,7 @@ module Vite
     ) : Nil
       current_manifest = manifest
       wrote = false
+      style_attrs = merge_attributes(@style_attributes, attributes)
 
       current_manifest.css_files(entries).each do |file|
         wrote = next_tag(io, wrote) do
@@ -764,7 +817,7 @@ module Vite
             file,
             nonce,
             crossorigin,
-            attributes,
+            style_attrs,
             integrity: resolve_integrity(current_manifest, file)
           )
         end
@@ -773,6 +826,7 @@ module Vite
       wrote = emit_prod_entry_scripts(io, current_manifest, entries, nonce, crossorigin, attributes, wrote)
 
       if use_preload
+        preload_attrs = merge_attributes(@preload_attributes, attributes)
         current_manifest.preload_files(entries).each do |file|
           wrote = next_tag(io, wrote) do
             TagBuilder.preload_tag_with_prefix(
@@ -781,7 +835,7 @@ module Vite
               file,
               nonce,
               crossorigin,
-              attributes,
+              preload_attrs,
               integrity: resolve_integrity(current_manifest, file)
             )
           end
@@ -803,6 +857,7 @@ module Vite
                 current_manifest.css_files(deduplicate(entries))
               end
 
+      merged = merge_attributes(@style_attributes, attributes)
       wrote = false
       files.each do |file|
         wrote = next_tag(io, wrote) do
@@ -812,7 +867,7 @@ module Vite
             file,
             nonce,
             crossorigin,
-            attributes,
+            merged,
             integrity: resolve_integrity(current_manifest, file)
           )
         end
@@ -836,7 +891,7 @@ module Vite
             chunk.file,
             nonce,
             crossorigin,
-            attributes,
+            merge_attributes(@script_attributes, attributes),
             integrity: resolve_integrity(current_manifest, chunk.file)
           )
         end
@@ -854,6 +909,7 @@ module Vite
       attributes : Hash(String, String)?,
       wrote : Bool,
     ) : Bool
+      merged = merge_attributes(@script_attributes, attributes)
       emitted = Set(String).new
       entries.each do |entry|
         chunk = current_manifest.resolved_entry(entry).chunk
@@ -866,7 +922,7 @@ module Vite
             chunk.file,
             nonce,
             crossorigin,
-            attributes,
+            merged,
             integrity: resolve_integrity(current_manifest, chunk.file)
           )
         end
@@ -901,6 +957,10 @@ module Vite
       as_type : String,
       crossorigin : (String | Bool)?,
     ) : Bool
+      if unsafe_header_value?(@prod_url_prefix) || unsafe_header_value?(file)
+        raise Error.new("Unsafe characters in Link header value")
+      end
+
       io << ", " if wrote
       io << '<' << @prod_url_prefix
       io << (file.starts_with?('/') ? file.lstrip('/') : file)
@@ -912,6 +972,29 @@ module Vite
         io << "; crossorigin=" << crossorigin unless crossorigin.empty?
       end
       true
+    end
+
+    private def unsafe_header_value?(value : String) : Bool
+      value.includes?('\r') || value.includes?('\n') || value.includes?('>')
+    end
+
+    private def safe_output_path(file : String) : String
+      clean_file = file.split(/[?#]/, 2).first
+      clean_file = clean_file.lstrip('/') if clean_file.starts_with?('/')
+      expanded = File.expand_path(clean_file, @out_dir)
+      unless expanded.starts_with?("#{@out_dir}#{File::SEPARATOR}") || expanded == @out_dir
+        raise Error.new("Vite asset path escapes build directory: #{file.inspect}")
+      end
+      expanded
+    end
+
+    private def merge_attributes(
+      defaults : Hash(String, String)?,
+      overrides : Hash(String, String)?,
+    ) : Hash(String, String)?
+      return overrides unless defaults
+      return defaults unless overrides
+      defaults.merge(overrides)
     end
 
     private def next_tag(io : IO, wrote : Bool, & : IO ->) : Bool
@@ -932,10 +1015,32 @@ module Vite
     end
 
     private def read_hot_file_origin : String?
-      url = File.read(@hot_file).strip.rstrip('/')
-      url.empty? ? @dev_server_url : url
+      raw = File.read(@hot_file)
+      first_line = ""
+      raw.each_line do |line|
+        trimmed = line.strip
+        unless trimmed.empty?
+          first_line = trimmed
+          break
+        end
+      end
+
+      return @dev_server_url if first_line.empty?
+
+      url = first_line.rstrip('/')
+      unless valid_http_origin?(url)
+        raise Error.new("Invalid Vite hot file URL: #{url.inspect}")
+      end
+
+      url
     rescue File::NotFoundError
       nil
+    end
+
+    private def valid_http_origin?(url : String) : Bool
+      lower = url.downcase
+      return false unless lower.starts_with?("http://") || lower.starts_with?("https://")
+      !url.each_char.any? { |char| char.whitespace? || char.control? }
     end
 
     private def dev_url(origin : String, path : String) : String
