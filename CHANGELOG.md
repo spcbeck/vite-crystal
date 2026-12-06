@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0] - 2026-12-05
+
+### Added
+- WebSocket HMR proxying in `Vite::DevProxy` (`Sec-WebSocket-Protocol: vite-hmr` subprotocol negotiation, bidirectional text/binary/ping/pong/close forwarding, passthrough for non-Vite app WebSockets and production mode, and `502` on unreachable upstream).
+- Conditional `{% if flag?(:docs) %}` require for `Vite::DevProxy` in `src/vite.cr` so `crystal docs` / `crystaldoc.info` indexes `Vite::DevProxy` without adding HTTP server, client, or WebSocket dependencies to runtime `require "vite"`.
+
 ## [0.3.0] - 2026-12-05
 
 ### Added
