@@ -140,5 +140,21 @@ describe Vite::Manifest do
         "assets/b-2222.js",
       ])
     end
+
+    it "returns independent arrays so caller mutations do not affect cached entries" do
+      manifest = Vite::Manifest.from_file(fixture_path("vite8_manifest.json"))
+
+      css = manifest.css_files("src/main.tsx")
+      css.clear
+      manifest.css_files("src/main.tsx").size.should eq(3)
+
+      preloads = manifest.preload_files("src/main.tsx")
+      preloads.clear
+      manifest.preload_files("src/main.tsx").size.should eq(2)
+
+      assets = manifest.asset_files("src/main.tsx")
+      assets.clear
+      manifest.asset_files("src/main.tsx").size.should eq(3)
+    end
   end
 end

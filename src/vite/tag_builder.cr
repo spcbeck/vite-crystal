@@ -20,7 +20,25 @@ module Vite
       crossorigin : (String | Bool)? = nil,
       attributes : Hash(String, String)? = nil,
     ) : Nil
-      io << %(<script type="module" src=") << HTML.escape(src) << '"'
+      io << %(<script type="module" src=")
+      HTML.escape(src, io)
+      io << '"'
+      write_extra_attributes(io, nonce, crossorigin, attributes)
+      io << %(></script>)
+    end
+
+    # :nodoc:
+    def self.script_tag_with_prefix(
+      io : IO,
+      prefix : String,
+      path : String,
+      nonce : String? = nil,
+      crossorigin : (String | Bool)? = nil,
+      attributes : Hash(String, String)? = nil,
+    ) : Nil
+      io << %(<script type="module" src=")
+      write_prefixed_url(io, prefix, path)
+      io << '"'
       write_extra_attributes(io, nonce, crossorigin, attributes)
       io << %(></script>)
     end
@@ -33,9 +51,19 @@ module Vite
       crossorigin : (String | Bool)? = nil,
       attributes : Hash(String, String)? = nil,
     ) : Nil
-      io << %(<link rel="stylesheet" href=") << HTML.escape(href) << '"'
-      write_extra_attributes(io, nonce, crossorigin, attributes)
-      io << '>'
+      write_link_tag(io, "stylesheet", href, nonce, crossorigin, attributes)
+    end
+
+    # :nodoc:
+    def self.stylesheet_tag_with_prefix(
+      io : IO,
+      prefix : String,
+      path : String,
+      nonce : String? = nil,
+      crossorigin : (String | Bool)? = nil,
+      attributes : Hash(String, String)? = nil,
+    ) : Nil
+      write_link_tag_with_prefix(io, "stylesheet", prefix, path, nonce, crossorigin, attributes)
     end
 
     # Writes a `<link rel="modulepreload">` tag to `io`.
@@ -46,9 +74,19 @@ module Vite
       crossorigin : (String | Bool)? = nil,
       attributes : Hash(String, String)? = nil,
     ) : Nil
-      io << %(<link rel="modulepreload" href=") << HTML.escape(href) << '"'
-      write_extra_attributes(io, nonce, crossorigin, attributes)
-      io << '>'
+      write_link_tag(io, "modulepreload", href, nonce, crossorigin, attributes)
+    end
+
+    # :nodoc:
+    def self.preload_tag_with_prefix(
+      io : IO,
+      prefix : String,
+      path : String,
+      nonce : String? = nil,
+      crossorigin : (String | Bool)? = nil,
+      attributes : Hash(String, String)? = nil,
+    ) : Nil
+      write_link_tag_with_prefix(io, "modulepreload", prefix, path, nonce, crossorigin, attributes)
     end
 
     # Writes the `@vitejs/plugin-react` Fast Refresh preamble `<script type="module">` to `io`.
@@ -60,7 +98,9 @@ module Vite
       js_url = refresh_url.to_json.gsub("</", "<\\/")
       io << %(<script type="module")
       if nonce && !nonce.empty?
-        io << %( nonce=") << HTML.escape(nonce) << '"'
+        io << %( nonce=")
+        HTML.escape(nonce, io)
+        io << '"'
       end
       io << ">\n"
       io << "import RefreshRuntime from " << js_url << "\n"
@@ -71,6 +111,51 @@ module Vite
       io << "</script>"
     end
 
+    private def self.write_link_tag(
+      io : IO,
+      rel : String,
+      href : String,
+      nonce : String?,
+      crossorigin : (String | Bool)?,
+      attributes : Hash(String, String)?,
+    ) : Nil
+      io << %(<link rel=") << rel << %(" href=")
+      HTML.escape(href, io)
+      io << '"'
+      write_extra_attributes(io, nonce, crossorigin, attributes)
+      io << '>'
+    end
+
+    private def self.write_link_tag_with_prefix(
+      io : IO,
+      rel : String,
+      prefix : String,
+      path : String,
+      nonce : String?,
+      crossorigin : (String | Bool)?,
+      attributes : Hash(String, String)?,
+    ) : Nil
+      io << %(<link rel=") << rel << %(" href=")
+      write_prefixed_url(io, prefix, path)
+      io << '"'
+      write_extra_attributes(io, nonce, crossorigin, attributes)
+      io << '>'
+    end
+
+    private def self.write_prefixed_url(io : IO, prefix : String, path : String) : Nil
+      HTML.escape(prefix, io)
+      if path.starts_with?('/')
+        bytes = path.to_slice
+        idx = 0
+        while idx < bytes.size && bytes.unsafe_fetch(idx) == '/'.ord
+          idx += 1
+        end
+        HTML.escape(bytes[idx..], io)
+      else
+        HTML.escape(path, io)
+      end
+    end
+
     private def self.write_extra_attributes(
       io : IO,
       nonce : String?,
@@ -78,7 +163,9 @@ module Vite
       attributes : Hash(String, String)?,
     ) : Nil
       if nonce && !nonce.empty?
-        io << %( nonce=") << HTML.escape(nonce) << '"'
+        io << %( nonce=")
+        HTML.escape(nonce, io)
+        io << '"'
       end
 
       case crossorigin
@@ -86,16 +173,21 @@ module Vite
         io << " crossorigin"
       when String
         unless crossorigin.empty?
-          io << %( crossorigin=") << HTML.escape(crossorigin) << '"'
+          io << %( crossorigin=")
+          HTML.escape(crossorigin, io)
+          io << '"'
         end
       end
 
       attributes.try do |attrs|
         attrs.each do |key, value|
           next if key.empty?
-          io << ' ' << HTML.escape(key)
+          io << ' '
+          HTML.escape(key, io)
           unless value.empty?
-            io << %(=") << HTML.escape(value) << '"'
+            io << %(=")
+            HTML.escape(value, io)
+            io << '"'
           end
         end
       end

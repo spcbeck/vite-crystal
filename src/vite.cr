@@ -21,31 +21,36 @@ require "./vite/client"
 # Vite.asset_path("src/assets/logo.svg")
 # ```
 module Vite
-  @@lock = Sync::RWLock.new
-  @@client : Client? = nil
+  @@client = Atomic(Client?).new(nil)
+  @@client_lock = Sync::Mutex.new
 
   # Configures the default `Vite::Client` instance safely across threads.
   def self.configure(& : Config ->) : Client
     config = Config.new
     yield config
     new_client = Client.new(config)
-    @@lock.write { @@client = new_client }
+    @@client_lock.synchronize { @@client.set(new_client, :release) }
     new_client
   end
 
   # Returns the default `Vite::Client`, lazily initializing one with default settings if needed.
   def self.client : Client
-    cached = @@lock.read { @@client }
-    return cached if cached
+    if cached = @@client.get(:acquire)
+      return cached
+    end
 
-    @@lock.write do
-      @@client ||= Client.new
+    @@client_lock.synchronize do
+      @@client.get(:relaxed) || begin
+        created = Client.new
+        @@client.set(created, :release)
+        created
+      end
     end
   end
 
   # Resets the default `Vite::Client` instance.
   def self.reset! : Nil
-    @@lock.write { @@client = nil }
+    @@client_lock.synchronize { @@client.set(nil, :release) }
   end
 
   # Returns `true` when the default client is operating in dev mode.

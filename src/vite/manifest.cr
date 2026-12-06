@@ -3,6 +3,9 @@ require "json"
 module Vite
   # Parsed, immutable representation of Vite's `.vite/manifest.json`.
   #
+  # Static `imports` references and per-entrypoint dependency graphs are
+  # validated and precomputed at initialization time so runtime lookups are O(1).
+  #
   # ## Example
   #
   # ```
@@ -11,9 +14,20 @@ module Vite
   # manifest.preload_files("src/main.tsx")
   # ```
   class Manifest
-    getter chunks : Hash(String, Chunk)
+    # :nodoc:
+    record ResolvedEntry,
+      chunk : Chunk,
+      css : Array(String),
+      preloads : Array(String),
+      assets : Array(String)
 
-    # Creates a manifest from pre-parsed chunks and validates static `imports` references.
+    EMPTY_STRINGS = [] of String
+
+    getter chunks : Hash(String, Chunk)
+    @resolved_entries : Hash(String, ResolvedEntry)
+
+    # Creates a manifest from pre-parsed chunks, validates static `imports`
+    # references, and precomputes resolved dependency lists for all entrypoints.
     def initialize(@chunks : Hash(String, Chunk), source : String = "<memory>")
       @chunks.each do |key, chunk|
         chunk.imports.each do |ref|
@@ -21,6 +35,11 @@ module Vite
             raise ManifestParseError.new("#{key.inspect} references missing import #{ref.inspect}", source)
           end
         end
+      end
+
+      @resolved_entries = Hash(String, ResolvedEntry).new
+      @chunks.each do |key, chunk|
+        @resolved_entries[key] = build_resolved_entry(key, chunk) if chunk.entry?
       end
     end
 
@@ -70,10 +89,17 @@ module Vite
       @chunks.has_key?(key)
     end
 
+    # :nodoc:
+    def resolved_entry(key : String) : ResolvedEntry
+      @resolved_entries[key]? || build_resolved_entry(key, self[key])
+    end
+
     # Returns all statically imported chunks reachable from `entry` in post-order DFS,
     # safely handling circular import graphs and excluding `entry` itself.
     def imported_chunks(entry : String) : Array(Chunk)
       root = self[entry]
+      return [] of Chunk if root.imports.empty?
+
       chunks = [] of Chunk
       seen = Set(String){entry}
       collect_imported_chunks(root, chunks, seen)
@@ -87,18 +113,15 @@ module Vite
 
     # :ditto:
     def css_files(entries : Enumerable(String)) : Array(String)
+      if single = single_entry(entries)
+        return resolved_entry(single).css.dup
+      end
+
       files = [] of String
       seen = Set(String).new
 
       entries.each do |entry|
-        chunk = self[entry]
-        append_unique(files, seen, chunk.css)
-        imported_chunks(entry).each do |imported|
-          append_unique(files, seen, imported.css)
-        end
-        if chunk.css_file? && seen.add?(chunk.file)
-          files << chunk.file
-        end
+        append_unique(files, seen, resolved_entry(entry).css)
       end
 
       files
@@ -112,19 +135,25 @@ module Vite
 
     # :ditto:
     def preload_files(entries : Enumerable(String)) : Array(String)
+      if single = single_entry(entries)
+        return resolved_entry(single).preloads.dup
+      end
+
       entry_files = Set(String).new
+      resolved = [] of ResolvedEntry
       entries.each do |entry|
-        entry_files << self[entry].file
+        item = resolved_entry(entry)
+        entry_files << item.chunk.file
+        resolved << item
       end
 
       files = [] of String
       seen = Set(String).new
 
-      entries.each do |entry|
-        imported_chunks(entry).each do |imported|
-          next if imported.css_file?
-          next if entry_files.includes?(imported.file)
-          files << imported.file if seen.add?(imported.file)
+      resolved.each do |item|
+        item.preloads.each do |file|
+          next if entry_files.includes?(file)
+          files << file if seen.add?(file)
         end
       end
 
@@ -138,17 +167,91 @@ module Vite
 
     # :ditto:
     def asset_files(entries : Enumerable(String)) : Array(String)
+      if single = single_entry(entries)
+        return resolved_entry(single).assets.dup
+      end
+
       files = [] of String
       seen = Set(String).new
 
       entries.each do |entry|
-        chunk = self[entry]
-        append_unique(files, seen, chunk.assets)
-        imported_chunks(entry).each do |imported|
-          append_unique(files, seen, imported.assets)
-        end
+        append_unique(files, seen, resolved_entry(entry).assets)
       end
 
+      files
+    end
+
+    private def build_resolved_entry(key : String, chunk : Chunk) : ResolvedEntry
+      return build_leaf_resolved_entry(chunk) if chunk.imports.empty?
+
+      imported = imported_chunks(key)
+      css = collect_entry_css(chunk, imported)
+      preloads = collect_entry_preloads(chunk, imported)
+      assets = collect_entry_assets(chunk, imported)
+
+      ResolvedEntry.new(chunk, css, preloads, assets)
+    end
+
+    private def build_leaf_resolved_entry(chunk : Chunk) : ResolvedEntry
+      css = if chunk.css.empty?
+              chunk.css_file? ? [chunk.file] : EMPTY_STRINGS
+            else
+              collect_leaf_css(chunk)
+            end
+
+      assets = chunk.assets.empty? ? EMPTY_STRINGS : dedupe_array(chunk.assets)
+      ResolvedEntry.new(chunk, css, EMPTY_STRINGS, assets)
+    end
+
+    private def collect_leaf_css(chunk : Chunk) : Array(String)
+      files = dedupe_array(chunk.css)
+      if chunk.css_file? && !files.includes?(chunk.file)
+        files << chunk.file
+      end
+      files
+    end
+
+    private def collect_entry_css(chunk : Chunk, imported : Array(Chunk)) : Array(String)
+      files = [] of String
+      seen = Set(String).new
+      append_unique(files, seen, chunk.css)
+      imported.each { |item| append_unique(files, seen, item.css) }
+      if chunk.css_file? && seen.add?(chunk.file)
+        files << chunk.file
+      end
+      files.empty? ? EMPTY_STRINGS : files
+    end
+
+    private def collect_entry_preloads(chunk : Chunk, imported : Array(Chunk)) : Array(String)
+      files = [] of String
+      seen = Set(String).new
+      imported.each do |item|
+        next if item.css_file? || item.file == chunk.file
+        files << item.file if seen.add?(item.file)
+      end
+      files.empty? ? EMPTY_STRINGS : files
+    end
+
+    private def collect_entry_assets(chunk : Chunk, imported : Array(Chunk)) : Array(String)
+      files = [] of String
+      seen = Set(String).new
+      append_unique(files, seen, chunk.assets)
+      imported.each { |item| append_unique(files, seen, item.assets) }
+      files.empty? ? EMPTY_STRINGS : files
+    end
+
+    private def single_entry(entries : Enumerable(String)) : String?
+      if entries.is_a?(Indexable(String)) && entries.size == 1
+        entries.unsafe_fetch(0)
+      end
+    end
+
+    private def dedupe_array(items : Array(String)) : Array(String)
+      return [items.first] if items.size == 1
+
+      files = Array(String).new(items.size)
+      seen = Set(String).new(items.size)
+      append_unique(files, seen, items)
       files
     end
 

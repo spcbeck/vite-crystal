@@ -3,8 +3,9 @@ require "sync"
 module Vite
   # Concurrency-safe Vite asset resolver and HTML tag emitter.
   #
-  # Configuration is snapshotted and normalized on initialization so lookups and
-  # tag rendering incur minimal allocations under concurrent workloads.
+  # Configuration is snapshotted and normalized on initialization, and resolved
+  # manifest reads use lock-free atomic acquire/release semantics so hot-path
+  # lookups scale linearly across `Fiber::ExecutionContext::Parallel` threads.
   #
   # ## Example
   #
@@ -21,8 +22,8 @@ module Vite
     # Read-only configuration snapshot used by this client.
     getter config : Config
 
-    @manifest : Manifest? = nil
-    @lock = Sync::RWLock.new
+    @manifest = Atomic(Manifest?).new(nil)
+    @manifest_lock = Sync::Mutex.new
     @manifest_path : String
     @hot_file : String
     @dev_server_url : String
@@ -77,11 +78,16 @@ module Vite
     # Raises `ManifestNotFoundError` if the manifest file does not exist.
     # Raises `ManifestParseError` if the manifest is invalid.
     def manifest : Manifest
-      cached = @lock.read { @manifest }
-      return cached if cached
+      if cached = @manifest.get(:acquire)
+        return cached
+      end
 
-      @lock.write do
-        @manifest ||= Manifest.from_file(@manifest_path)
+      @manifest_lock.synchronize do
+        @manifest.get(:relaxed) || begin
+          loaded = Manifest.from_file(@manifest_path)
+          @manifest.set(loaded, :release)
+          loaded
+        end
       end
     end
 
@@ -93,7 +99,7 @@ module Vite
     # Raises `ManifestNotFoundError` or `ManifestParseError` on failure.
     def load_manifest! : Manifest
       loaded = Manifest.from_file(@manifest_path)
-      @lock.write { @manifest = loaded }
+      @manifest_lock.synchronize { @manifest.set(loaded, :release) }
       loaded
     end
 
@@ -103,12 +109,12 @@ module Vite
     # Raises `ManifestNotFoundError` or `ManifestParseError` if reloading fails.
     def reload! : Nil
       loaded = Manifest.from_file(@manifest_path)
-      @lock.write { @manifest = loaded }
+      @manifest_lock.synchronize { @manifest.set(loaded, :release) }
     end
 
     # Clears any cached manifest from memory.
     def clear_manifest! : Nil
-      @lock.write { @manifest = nil }
+      @manifest_lock.synchronize { @manifest.set(nil, :release) }
     end
 
     # :ditto:
@@ -144,7 +150,7 @@ module Vite
       crossorigin : (String | Bool)? = nil,
       attributes : Hash(String, String)? = nil,
     ) : String
-      String.build do |io|
+      String.build(256) do |io|
         tags(io, entries, nonce: nonce, preload: preload, react: react, crossorigin: crossorigin, attributes: attributes)
       end
     end
@@ -184,17 +190,16 @@ module Vite
       crossorigin : (String | Bool)? = nil,
       attributes : Hash(String, String)? = nil,
     ) : Nil
-      unique_entries = deduplicate(entries)
-      return if unique_entries.empty?
+      return if entries.empty?
 
       effective_crossorigin = crossorigin.nil? ? @config.crossorigin : crossorigin
 
       if origin = resolve_dev_origin
         use_react = react.nil? ? @config.react? : react
-        emit_dev_tags(io, origin, unique_entries, nonce, use_react, effective_crossorigin, attributes)
+        emit_dev_tags(io, origin, entries, nonce, use_react, effective_crossorigin, attributes)
       else
         use_preload = preload.nil? ? @config.preload? : preload
-        emit_prod_tags(io, unique_entries, nonce, use_preload, effective_crossorigin, attributes)
+        emit_prod_tags(io, entries, nonce, use_preload, effective_crossorigin, attributes)
       end
     end
 
@@ -257,7 +262,7 @@ module Vite
       crossorigin : (String | Bool)? = nil,
       attributes : Hash(String, String)? = nil,
     ) : String
-      String.build do |io|
+      String.build(128) do |io|
         stylesheet_tags(io, entries, nonce: nonce, crossorigin: crossorigin, attributes: attributes)
       end
     end
@@ -291,15 +296,13 @@ module Vite
       crossorigin : (String | Bool)? = nil,
       attributes : Hash(String, String)? = nil,
     ) : Nil
-      paths = css_paths(entries)
-      return if paths.empty?
+      return if entries.empty?
 
       effective_crossorigin = crossorigin.nil? ? @config.crossorigin : crossorigin
-      wrote = false
-      paths.each do |href|
-        wrote = next_tag(io, wrote) do
-          TagBuilder.stylesheet_tag(io, href, nonce, effective_crossorigin, attributes)
-        end
+      if origin = resolve_dev_origin
+        emit_dev_stylesheets(io, origin, entries, nonce, effective_crossorigin, attributes)
+      else
+        emit_prod_stylesheets(io, entries, nonce, effective_crossorigin, attributes)
       end
     end
 
@@ -330,7 +333,7 @@ module Vite
       crossorigin : (String | Bool)? = nil,
       attributes : Hash(String, String)? = nil,
     ) : String
-      String.build { |io| script_tags(io, entries, nonce: nonce, crossorigin: crossorigin, attributes: attributes) }
+      String.build(128) { |io| script_tags(io, entries, nonce: nonce, crossorigin: crossorigin, attributes: attributes) }
     end
 
     # :ditto:
@@ -362,14 +365,13 @@ module Vite
       crossorigin : (String | Bool)? = nil,
       attributes : Hash(String, String)? = nil,
     ) : Nil
-      unique_entries = deduplicate(entries)
-      return if unique_entries.empty?
+      return if entries.empty?
 
       effective_crossorigin = crossorigin.nil? ? @config.crossorigin : crossorigin
       if origin = resolve_dev_origin
-        emit_dev_scripts(io, origin, unique_entries, nonce, effective_crossorigin, attributes)
+        emit_dev_scripts(io, origin, deduplicate(entries), nonce, effective_crossorigin, attributes)
       else
-        emit_prod_scripts(io, manifest, unique_entries, nonce, effective_crossorigin, attributes)
+        emit_prod_scripts(io, entries, nonce, effective_crossorigin, attributes)
       end
     end
 
@@ -400,7 +402,7 @@ module Vite
       crossorigin : (String | Bool)? = nil,
       attributes : Hash(String, String)? = nil,
     ) : String
-      String.build { |io| preload_tags(io, entries, nonce: nonce, crossorigin: crossorigin, attributes: attributes) }
+      String.build(128) { |io| preload_tags(io, entries, nonce: nonce, crossorigin: crossorigin, attributes: attributes) }
     end
 
     # :ditto:
@@ -432,14 +434,19 @@ module Vite
       crossorigin : (String | Bool)? = nil,
       attributes : Hash(String, String)? = nil,
     ) : Nil
-      unique_entries = deduplicate(entries)
-      return if unique_entries.empty? || !resolve_dev_origin.nil?
+      return if entries.empty? || !resolve_dev_origin.nil?
 
       effective_crossorigin = crossorigin.nil? ? @config.crossorigin : crossorigin
+      files = if entry = single_entry(entries)
+                manifest.resolved_entry(entry).preloads
+              else
+                manifest.preload_files(deduplicate(entries))
+              end
+
       wrote = false
-      manifest.preload_files(unique_entries).each do |file|
+      files.each do |file|
         wrote = next_tag(io, wrote) do
-          TagBuilder.preload_tag(io, prod_url(file), nonce, effective_crossorigin, attributes)
+          TagBuilder.preload_tag_with_prefix(io, @prod_url_prefix, file, nonce, effective_crossorigin, attributes)
         end
       end
     end
@@ -492,15 +499,16 @@ module Vite
 
     # :ditto:
     def css_paths(entries : Enumerable(String)) : Array(String)
-      unique_entries = deduplicate(entries)
-      return [] of String if unique_entries.empty?
+      return [] of String if entries.empty?
 
       if origin = resolve_dev_origin
-        unique_entries
+        deduplicate(entries)
           .select { |entry| TagBuilder.css_entry?(entry) }
           .map { |entry| dev_url(origin, entry) }
+      elsif entry = single_entry(entries)
+        manifest.resolved_entry(entry).css.map { |file| prod_url(file) }
       else
-        manifest.css_files(unique_entries).map { |file| prod_url(file) }
+        manifest.css_files(deduplicate(entries)).map { |file| prod_url(file) }
       end
     end
 
@@ -516,16 +524,19 @@ module Vite
 
     # :ditto:
     def asset_paths(entries : Enumerable(String)) : Array(String)
-      unique_entries = deduplicate(entries)
-      return [] of String if unique_entries.empty? || !resolve_dev_origin.nil?
+      return [] of String if entries.empty? || !resolve_dev_origin.nil?
 
-      manifest.asset_files(unique_entries).map { |file| prod_url(file) }
+      if entry = single_entry(entries)
+        manifest.resolved_entry(entry).assets.map { |file| prod_url(file) }
+      else
+        manifest.asset_files(deduplicate(entries)).map { |file| prod_url(file) }
+      end
     end
 
     private def emit_dev_tags(
       io : IO,
       origin : String,
-      entries : Array(String),
+      entries : Enumerable(String),
       nonce : String?,
       use_react : Bool,
       crossorigin : (String | Bool)?,
@@ -542,9 +553,11 @@ module Vite
         TagBuilder.script_tag(io, dev_url(origin, "@vite/client"), nonce, crossorigin, attributes)
       end
 
-      entries.each do |entry|
-        wrote = next_tag(io, wrote) do
-          emit_dev_entry_tag(io, origin, entry, nonce, crossorigin, attributes)
+      if entry = single_entry(entries)
+        next_tag(io, wrote) { emit_dev_entry_tag(io, origin, entry, nonce, crossorigin, attributes) }
+      else
+        deduplicate(entries).each do |item|
+          wrote = next_tag(io, wrote) { emit_dev_entry_tag(io, origin, item, nonce, crossorigin, attributes) }
         end
       end
     end
@@ -562,6 +575,23 @@ module Vite
         TagBuilder.stylesheet_tag(io, url, nonce, crossorigin, attributes)
       else
         TagBuilder.script_tag(io, url, nonce, crossorigin, attributes)
+      end
+    end
+
+    private def emit_dev_stylesheets(
+      io : IO,
+      origin : String,
+      entries : Enumerable(String),
+      nonce : String?,
+      crossorigin : (String | Bool)?,
+      attributes : Hash(String, String)?,
+    ) : Nil
+      wrote = false
+      deduplicate(entries).each do |entry|
+        next unless TagBuilder.css_entry?(entry)
+        wrote = next_tag(io, wrote) do
+          TagBuilder.stylesheet_tag(io, dev_url(origin, entry), nonce, crossorigin, attributes)
+        end
       end
     end
 
@@ -584,6 +614,61 @@ module Vite
 
     private def emit_prod_tags(
       io : IO,
+      entries : Enumerable(String),
+      nonce : String?,
+      use_preload : Bool,
+      crossorigin : (String | Bool)?,
+      attributes : Hash(String, String)?,
+    ) : Nil
+      if entry = single_entry(entries)
+        emit_single_prod_tags(io, entry, nonce, use_preload, crossorigin, attributes)
+      else
+        unique_entries = deduplicate(entries)
+        emit_multi_prod_tags(io, unique_entries, nonce, use_preload, crossorigin, attributes) unless unique_entries.empty?
+      end
+    end
+
+    private def emit_single_prod_tags(
+      io : IO,
+      entry : String,
+      nonce : String?,
+      use_preload : Bool,
+      crossorigin : (String | Bool)?,
+      attributes : Hash(String, String)?,
+    ) : Nil
+      resolved = manifest.resolved_entry(entry)
+      wrote = false
+
+      resolved.css.each do |file|
+        wrote = next_tag(io, wrote) do
+          TagBuilder.stylesheet_tag_with_prefix(io, @prod_url_prefix, file, nonce, crossorigin, attributes)
+        end
+      end
+
+      unless resolved.chunk.css_file?
+        wrote = next_tag(io, wrote) do
+          TagBuilder.script_tag_with_prefix(
+            io,
+            @prod_url_prefix,
+            resolved.chunk.file,
+            nonce,
+            crossorigin,
+            attributes
+          )
+        end
+      end
+
+      if use_preload
+        resolved.preloads.each do |file|
+          wrote = next_tag(io, wrote) do
+            TagBuilder.preload_tag_with_prefix(io, @prod_url_prefix, file, nonce, crossorigin, attributes)
+          end
+        end
+      end
+    end
+
+    private def emit_multi_prod_tags(
+      io : IO,
       entries : Array(String),
       nonce : String?,
       use_preload : Bool,
@@ -595,7 +680,7 @@ module Vite
 
       current_manifest.css_files(entries).each do |file|
         wrote = next_tag(io, wrote) do
-          TagBuilder.stylesheet_tag(io, prod_url(file), nonce, crossorigin, attributes)
+          TagBuilder.stylesheet_tag_with_prefix(io, @prod_url_prefix, file, nonce, crossorigin, attributes)
         end
       end
 
@@ -604,21 +689,49 @@ module Vite
       if use_preload
         current_manifest.preload_files(entries).each do |file|
           wrote = next_tag(io, wrote) do
-            TagBuilder.preload_tag(io, prod_url(file), nonce, crossorigin, attributes)
+            TagBuilder.preload_tag_with_prefix(io, @prod_url_prefix, file, nonce, crossorigin, attributes)
           end
+        end
+      end
+    end
+
+    private def emit_prod_stylesheets(
+      io : IO,
+      entries : Enumerable(String),
+      nonce : String?,
+      crossorigin : (String | Bool)?,
+      attributes : Hash(String, String)?,
+    ) : Nil
+      files = if entry = single_entry(entries)
+                manifest.resolved_entry(entry).css
+              else
+                manifest.css_files(deduplicate(entries))
+              end
+
+      wrote = false
+      files.each do |file|
+        wrote = next_tag(io, wrote) do
+          TagBuilder.stylesheet_tag_with_prefix(io, @prod_url_prefix, file, nonce, crossorigin, attributes)
         end
       end
     end
 
     private def emit_prod_scripts(
       io : IO,
-      current_manifest : Manifest,
-      entries : Array(String),
+      entries : Enumerable(String),
       nonce : String?,
       crossorigin : (String | Bool)?,
       attributes : Hash(String, String)?,
     ) : Nil
-      emit_prod_entry_scripts(io, current_manifest, entries, nonce, crossorigin, attributes, false)
+      current_manifest = manifest
+      if entry = single_entry(entries)
+        chunk = current_manifest.resolved_entry(entry).chunk
+        unless chunk.css_file?
+          TagBuilder.script_tag_with_prefix(io, @prod_url_prefix, chunk.file, nonce, crossorigin, attributes)
+        end
+      else
+        emit_prod_entry_scripts(io, current_manifest, deduplicate(entries), nonce, crossorigin, attributes, false)
+      end
     end
 
     private def emit_prod_entry_scripts(
@@ -632,11 +745,11 @@ module Vite
     ) : Bool
       emitted = Set(String).new
       entries.each do |entry|
-        chunk = current_manifest[entry]
+        chunk = current_manifest.resolved_entry(entry).chunk
         next if chunk.css_file? || !emitted.add?(chunk.file)
 
         wrote = next_tag(io, wrote) do
-          TagBuilder.script_tag(io, prod_url(chunk.file), nonce, crossorigin, attributes)
+          TagBuilder.script_tag_with_prefix(io, @prod_url_prefix, chunk.file, nonce, crossorigin, attributes)
         end
       end
       wrote
@@ -667,11 +780,19 @@ module Vite
     end
 
     private def dev_url(origin : String, path : String) : String
-      "#{origin}#{@dev_base_prefix}/#{path.lstrip('/')}"
+      clean_path = path.starts_with?('/') ? path.lstrip('/') : path
+      "#{origin}#{@dev_base_prefix}/#{clean_path}"
     end
 
     private def prod_url(file : String) : String
-      "#{@prod_url_prefix}#{file.lstrip('/')}"
+      clean_file = file.starts_with?('/') ? file.lstrip('/') : file
+      "#{@prod_url_prefix}#{clean_file}"
+    end
+
+    private def single_entry(entries : Enumerable(String)) : String?
+      if entries.is_a?(Indexable(String)) && entries.size == 1
+        entries.unsafe_fetch(0)
+      end
     end
 
     private def deduplicate(entries : Enumerable(String)) : Array(String)

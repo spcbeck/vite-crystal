@@ -129,7 +129,23 @@ describe Vite::Client do
       client.tags("src/styles/app.css").should eq(
         %(<link rel="stylesheet" href="/build/assets/app-1234abcd.css">)
       )
+      client.tags("style.css").should eq(
+        %(<link rel="stylesheet" href="/build/assets/style-5678ef90.css">)
+      )
+      client.stylesheet_tags("style.css").should eq(
+        %(<link rel="stylesheet" href="/build/assets/style-5678ef90.css">)
+      )
       client.script_tags("src/styles/app.css").should eq("")
+      client.script_tags("style.css").should eq("")
+    end
+
+    it "supports non-Indexable single-element Enumerable inputs" do
+      client = Vite::Client.new do |config|
+        config.mode = Vite::Mode::Production
+        config.manifest_path = fixture_path("vite8_manifest.json")
+      end
+
+      client.tags(Set{"src/main.tsx"}).should eq(client.tags("src/main.tsx"))
     end
 
     it "respects asset_host, base_path, empty build_dir, and preload: false" do
