@@ -15,6 +15,7 @@ jobs:
       fail-fast: false
       matrix:
         crystal:
+          - "1.16"
           - "1.21"
           - latest
           - nightly
@@ -36,7 +37,7 @@ jobs:
         run: crystal spec --order=random
 
       - name: Build documentation
-        if: matrix.crystal == 'latest'
+        if: matrix.crystal == 'latest' || matrix.crystal == '1.16'
         run: crystal docs
 
       - name: Run Ameba

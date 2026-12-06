@@ -1,5 +1,3 @@
-require "sync"
-
 module Vite
   # Concurrency-safe Vite asset resolver and HTML tag emitter.
   #
@@ -23,7 +21,7 @@ module Vite
     getter config : Config
 
     @manifest = Atomic(Manifest?).new(nil)
-    @manifest_lock = Sync::Mutex.new
+    @manifest_lock = Mutex.new
     @manifest_path : String
     @out_dir : String
     @hot_file : String

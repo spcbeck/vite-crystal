@@ -1,4 +1,3 @@
-require "sync"
 require "./vite/version"
 require "./vite/error"
 require "./vite/config"
@@ -26,7 +25,7 @@ require "./vite/client"
 # ```
 module Vite
   @@client = Atomic(Client?).new(nil)
-  @@client_lock = Sync::Mutex.new
+  @@client_lock = Mutex.new
 
   # Configures the default `Vite::Client` instance safely across threads.
   #

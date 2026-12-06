@@ -183,15 +183,27 @@ module Vite
       tls = uri.scheme.in?("https", "wss")
       headers = copy_ws_request_headers(context.request.headers)
       protocols = requested_protocols(context.request)
-      protocol = HTTP::WebSocket::Protocol.new(
-        host,
-        context.request.resource,
-        uri.port,
-        tls,
-        headers,
-        protocols: protocols
-      )
-      {HTTP::WebSocket.new(protocol), protocol.protocol}
+      {% if compare_versions(Crystal::VERSION, "1.20.0") >= 0 %}
+        protocol = HTTP::WebSocket::Protocol.new(
+          host,
+          context.request.resource,
+          uri.port,
+          tls,
+          headers,
+          protocols: protocols
+        )
+        {HTTP::WebSocket.new(protocol), protocol.protocol}
+      {% else %}
+        headers["Sec-WebSocket-Protocol"] = protocols.join(",") if protocols
+        protocol = HTTP::WebSocket::Protocol.new(
+          host,
+          context.request.resource,
+          uri.port,
+          tls,
+          headers
+        )
+        {HTTP::WebSocket.new(protocol), protocols.try(&.first?)}
+      {% end %}
     rescue IO::Error | Socket::Error
       respond_unreachable(context)
       nil

@@ -4,7 +4,7 @@
 [![Docs](https://img.shields.io/badge/docs-crystaldoc.info-blue)](https://crystaldoc.info/github/spcbeck/vite-crystal)
 [![License](https://img.shields.io/github/license/spcbeck/vite-crystal)](LICENSE)
 
-Clean, idiomatic, framework-agnostic [Vite](https://vite.dev/) backend integration for Crystal (`>= 1.21.0`).
+Clean, idiomatic, framework-agnostic [Vite](https://vite.dev/) backend integration for Crystal (`>= 1.16.0`).
 
 `vite-crystal` has **zero third-party runtime dependencies** (Crystal stdlib only) and works with plain `HTTP::Server` + ECR, Kemal, Marten, Athena, or any custom Crystal HTTP stack.
 

@@ -106,11 +106,19 @@ describe Vite::DevProxy do
   end
 
   it "proxies Vite HMR WebSockets bidirectionally and negotiates vite-hmr protocol" do
-    mock_vite_ws = HTTP::WebSocketHandler.new(subprotocols: ["vite-hmr"]) do |ws, context|
-      ws.send("connected:#{context.request.resource}")
-      ws.on_message { |msg| ws.send("echo:#{msg}") }
-      ws.on_binary { |data| ws.send(data) }
-    end
+    mock_vite_ws = {% if compare_versions(Crystal::VERSION, "1.20.0") >= 0 %}
+                     HTTP::WebSocketHandler.new(subprotocols: ["vite-hmr"]) do |ws, context|
+                       ws.send("connected:#{context.request.resource}")
+                       ws.on_message { |msg| ws.send("echo:#{msg}") }
+                       ws.on_binary { |data| ws.send(data) }
+                     end
+                   {% else %}
+                     HTTP::WebSocketHandler.new do |ws, context|
+                       ws.send("connected:#{context.request.resource}")
+                       ws.on_message { |msg| ws.send("echo:#{msg}") }
+                       ws.on_binary { |data| ws.send(data) }
+                     end
+                   {% end %}
 
     with_http_server(mock_vite_ws) do |vite_url|
       client = Vite::Client.new do |config|
