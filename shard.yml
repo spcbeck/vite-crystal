@@ -8,7 +8,7 @@ description: |
   Clean, idiomatic, framework-agnostic Vite backend integration for Crystal.
 
 repository: https://github.com/spcbeck/vite-crystal
-documentation: https://crystaldoc.info/github/spcbeck/vite-crystal
+documentation: https://spcbeck.github.io/vite-crystal/
 
 crystal: '>= 1.16.0, < 2.0.0'
 

@@ -1,7 +1,7 @@
 # vite-crystal
 
 [![CI](https://github.com/spcbeck/vite-crystal/actions/workflows/ci.yml/badge.svg)](https://github.com/spcbeck/vite-crystal/actions/workflows/ci.yml)
-[![Docs](https://img.shields.io/badge/docs-crystaldoc.info-blue)](https://crystaldoc.info/github/spcbeck/vite-crystal)
+[![Docs](https://img.shields.io/badge/docs-github%20pages-blue)](https://spcbeck.github.io/vite-crystal/)
 [![License](https://img.shields.io/github/license/spcbeck/vite-crystal)](LICENSE)
 
 Clean, idiomatic, framework-agnostic [Vite](https://vite.dev/) backend integration for Crystal (`>= 1.16.0`).
