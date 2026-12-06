@@ -32,7 +32,7 @@ Run `shards install`, then require `"vite"` in your application.
 
 ## Vite Configuration
 
-Configure Vite to emit `.vite/manifest.json` into your backend's public directory (e.g., `public/build`) and disable Vite's own `publicDir` copy behavior so your Crystal app owns `public/`.
+Configure Vite to emit `.vite/manifest.json` into your backend's public directory (e.g., `public/build`) and disable Vite's `publicDir` copying so your Crystal app owns `public/`.
 
 > [!IMPORTANT]
 > Add `"lib/"` to `server.watch.ignored` in `vite.config.js`. Crystal's `shards install` creates symlinks inside `lib/` that can cause Vite's file watcher to loop or crash if not ignored.
@@ -42,11 +42,15 @@ Configure Vite to emit `.vite/manifest.json` into your backend's public director
 import { defineConfig } from "vite";
 
 export default defineConfig({
+  // Let your Crystal app own public/ rather than having Vite copy it into public/build
   publicDir: false,
   server: {
+    // Allow your backend origin to load ESM modules from Vite in dev
     cors: {
       origin: "http://localhost:3000",
     },
+    // Required in backend integration so assets referenced in JS/CSS resolve to Vite in dev
+    origin: "http://localhost:5173",
     watch: {
       ignored: ["lib/"],
     },
@@ -61,28 +65,146 @@ export default defineConfig({
 });
 ```
 
-For Vite dev server auto-detection in `Mode::Auto`, write the dev server URL to `public/hot` (e.g., via a small plugin or `vite-plugin-laravel`-style hook), or set `c.mode = Vite::Mode::Development` in development.
+At the top of your frontend entrypoint (`src/main.ts`), import Vite's preload polyfill if your app uses code-splitting:
 
-## Quick Start
+```ts
+import "vite/modulepreload-polyfill";
+```
+
+### Choosing Dev vs. Production Mode
+
+There are two common ways to switch between dev and production:
+
+1. **Explicit mode via `ENV` (simplest):** Pin `Vite::Mode::Development` locally and `Vite::Mode::Production` in production. In `Mode::Production`, `vite-crystal` never checks the filesystem for a `hot` file.
+2. **Automatic `public/hot` file (`Vite::Mode::Auto`, the default):** When `public/hot` exists on disk, `vite-crystal` enters dev mode and reads the Vite dev server URL from that file; when it doesn't exist, it serves from `.vite/manifest.json`. You can wire this up with a tiny Vite plugin:
+
+```js
+// Optional: auto-manage public/hot while `vite` dev server is running
+import fs from "node:fs";
+import path from "node:path";
+
+function hotFilePlugin(hotPath = "public/hot") {
+  return {
+    name: "crystal-vite-hot",
+    configureServer(server) {
+      server.httpServer?.once("listening", () => {
+        const addr = server.httpServer.address();
+        const url =
+          typeof addr === "object" && addr
+            ? `http://localhost:${addr.port}`
+            : "http://localhost:5173";
+        fs.mkdirSync(path.dirname(hotPath), { recursive: true });
+        fs.writeFileSync(hotPath, url);
+      });
+      const cleanup = () => fs.rmSync(hotPath, { force: true });
+      process.once("exit", cleanup);
+      process.once("SIGINT", () => { cleanup(); process.exit(); });
+      process.once("SIGTERM", () => { cleanup(); process.exit(); });
+    },
+  };
+}
+```
+
+## Quick Start & What It Emits
 
 ```crystal
 require "vite"
 
-Vite.configure do |c|
-  c.mode = ENV["APP_ENV"]? == "production" ? Vite::Mode::Production : Vite::Mode::Auto
-  c.build_dir = "build"
-  c.react = true
+Vite.configure do |config|
+  config.mode = ENV["APP_ENV"]? == "production" ? Vite::Mode::Production : Vite::Mode::Development
+  config.build_dir = "build"
+  config.react = true
 end
 
-# Optional: fail fast on boot in production if the manifest is missing/invalid
+# Optional: fail fast on boot in production if the manifest is missing or invalid
 Vite.load_manifest! unless Vite.dev?
-
-# Render all tags for one or more entrypoints
-Vite.tags("src/main.tsx", nonce: csp_nonce)
-
-# Or resolve individual asset URLs
-Vite.asset_path("src/assets/logo.svg")
 ```
+
+Calling `Vite.tags("src/main.tsx")` emits:
+
+**In development** (while running `npx vite` alongside your Crystal app):
+
+```html
+<!-- Included when config.react = true -->
+<script type="module">
+import RefreshRuntime from "http://localhost:5173/@react-refresh"
+RefreshRuntime.injectIntoGlobalHook(window)
+window.$RefreshReg$ = () => {}
+window.$RefreshSig$ = () => (type) => type
+window.__vite_plugin_react_preamble_installed__ = true
+</script>
+<script type="module" src="http://localhost:5173/@vite/client"></script>
+<script type="module" src="http://localhost:5173/src/main.tsx"></script>
+```
+
+**In production** (after running `npx vite build`, resolved from `public/build/.vite/manifest.json`):
+
+```html
+<link rel="stylesheet" href="/build/assets/main-5UjPuW-k.css">
+<link rel="stylesheet" href="/build/assets/shared-ChJ_j-JJ.css">
+<script type="module" src="/build/assets/main-BRBmoGS9.js"></script>
+<link rel="modulepreload" href="/build/assets/shared-B7PI925R.js">
+```
+
+CSS-only entrypoints (e.g., `Vite.tags("src/styles/app.css")`) automatically emit `<link rel="stylesheet">` in both dev and production rather than `<script type="module">`.
+
+## Common Patterns
+
+### Splitting `<head>` and `<body>` Tags (or Customizing Script vs. Link Attributes)
+
+If you prefer stylesheets in `<head>` and scripts at the bottom of `<body>`, or want different attributes on `<link>` vs. `<script>` tags, compose the granular helpers instead of `tags`:
+
+```crystal
+# Inside <head>
+Vite.stylesheet_tags("src/main.tsx")
+
+# Before </body>
+Vite.react_refresh_tag
+Vite.client_tag
+Vite.script_tags("src/main.tsx", attributes: {"defer" => ""})
+Vite.preload_tags("src/main.tsx")
+```
+
+In production, `react_refresh_tag` and `client_tag` return `""`; in development, `preload_tags` returns `""`.
+
+### CSP Nonces, `crossorigin`, and Custom Attributes
+
+Pass `nonce`, `crossorigin`, or arbitrary HTML `attributes` directly to tag helpers (empty string values render boolean attributes like `defer`):
+
+```crystal
+Vite.tags(
+  "src/main.tsx",
+  nonce: request_nonce,
+  crossorigin: "anonymous",
+  attributes: {"data-turbo-track" => "reload"}
+)
+```
+
+### Static Assets & CDN Hosting
+
+Use `asset_path` (raises `Vite::EntryNotFoundError` if missing) or `asset_path?` (returns `nil` if missing) for images, fonts, or optional assets referenced from server-side templates:
+
+```crystal
+logo_url = Vite.asset_path("src/assets/logo.svg")
+banner_url = Vite.asset_path?("src/assets/promo-banner.png")
+```
+
+If compiled assets are served from a CDN, set `asset_host`:
+
+```crystal
+Vite.configure do |config|
+  config.mode = Vite::Mode::Production
+  config.build_dir = "build"
+  config.asset_host = "https://cdn.example.com"
+end
+
+Vite.asset_path("src/assets/logo.svg")
+# => "https://cdn.example.com/build/assets/logo-BuPIv-2h.svg"
+```
+
+### Zero-Downtime Manifest Reload
+
+`Vite.reload!` reads and validates the new manifest from disk *before* acquiring the write lock, so concurrent readers under `Fiber::ExecutionContext::Parallel` keep serving the previous valid manifest if a reload fails.
 
 ## Configuration Options
 
@@ -102,7 +224,7 @@ Vite.asset_path("src/assets/logo.svg")
 
 ## API Overview
 
-All tag helpers exist on both `Vite` (module façade) and `Vite::Client` (instance), return a `String`, and provide an `IO`-streaming overload `(io : IO, ...)` to avoid intermediate string allocations:
+All helpers exist on both `Vite` (module façade) and `Vite::Client` (instance). Tag helpers return a `String` and provide an `IO`-streaming overload `(io : IO, ...)` to avoid intermediate string allocations:
 
 - `tags(*entries, nonce: nil, preload: nil, react: nil, crossorigin: nil, attributes: nil)`
 - `client_tag(nonce: nil, crossorigin: nil, attributes: nil)` *(dev only)*
@@ -115,25 +237,40 @@ All tag helpers exist on both `Vite` (module façade) and `Vite::Client` (instan
 - `asset_paths(*entries)`
 - `load_manifest!` / `reload!` / `manifest` / `dev?` / `dev_server_url`
 
-## Framework Examples
+## Framework Integrations
 
 ### Plain `HTTP::Server` + ECR
 
+Plain `HTTP::Server` does **not** serve files from `public/` on its own. In production (unless a reverse proxy like Nginx/Caddy sits in front), mount `HTTP::StaticFileHandler` so `/build/assets/...` requests resolve:
+
 ```crystal
+# src/server.cr
 require "ecr"
 require "http/server"
 require "vite"
 
-Vite.configure do |c|
-  c.mode = ENV["APP_ENV"]? == "production" ? Vite::Mode::Production : Vite::Mode::Development
+Vite.configure do |config|
+  config.mode = ENV["APP_ENV"]? == "production" ? Vite::Mode::Production : Vite::Mode::Development
 end
 
-struct LayoutView
+Vite.load_manifest! unless Vite.dev?
+
+struct HomePage
   def initialize(@title : String, @nonce : String)
   end
 
   ECR.def_to_s "views/layout.ecr"
 end
+
+app_handler = ->(context : HTTP::Server::Context) do
+  context.response.content_type = "text/html; charset=utf-8"
+  HomePage.new("My App", "req-nonce-123").to_s(context.response)
+end
+
+static_handler = HTTP::StaticFileHandler.new("public", directory_listing: false)
+server = HTTP::Server.new([static_handler, app_handler])
+server.bind_tcp(3000)
+server.listen
 ```
 
 ```erb
@@ -143,7 +280,9 @@ end
   <head>
     <meta charset="utf-8">
     <title><%= @title %></title>
-    <% Vite.tags(__str__, "src/main.ts", nonce: @nonce) %>
+    <%= Vite.tags("src/main.ts", nonce: @nonce) %>
+    <%# Optional zero-allocation optimization: stream directly to ECR's internal IO buffer (`__str__`): %>
+    <%# <% Vite.tags(__str__, "src/main.ts", nonce: @nonce) %> %>
   </head>
   <body>
     <img src="<%= Vite.asset_path("src/assets/logo.svg") %>" alt="Logo">
@@ -154,16 +293,21 @@ end
 
 ### Kemal
 
+Kemal serves `./public` out of the box, so pointing Vite's `build.outDir` at `public/build` requires no extra static-file middleware:
+
 ```crystal
+# src/app.cr
 require "kemal"
 require "vite"
 
-Vite.configure do |c|
-  c.mode = Kemal.config.env == "production" ? Vite::Mode::Production : Vite::Mode::Development
-  c.build_dir = "build"
+Vite.configure do |config|
+  config.mode = Kemal.config.env == "production" ? Vite::Mode::Production : Vite::Mode::Development
+  config.build_dir = "build"
 end
 
-get "/" do |env|
+Vite.load_manifest! unless Vite.dev?
+
+get "/" do
   render "src/views/index.ecr", "src/views/layout.ecr"
 end
 
@@ -182,13 +326,24 @@ Kemal.run
 </html>
 ```
 
+Run `npx vite` and `crystal run src/app.cr` in separate terminals during development; run `npx vite build && KEMAL_ENV=production crystal run src/app.cr` to test production locally.
+
 ### Marten
 
-Define a thin custom template tag wrapping `Vite`:
+In Marten, define and register a `Marten::Template::Tag::Base` subclass in an initializer (e.g., `config/initializers/vite.cr`). `Tag::Base#render` returns raw HTML directly into the template output without escaping:
 
 ```crystal
-require "marten"
+# config/initializers/vite.cr
 require "vite"
+
+Vite.configure do |config|
+  config.mode = Marten.env.production? ? Vite::Mode::Production : Vite::Mode::Development
+  # If using Marten::Middleware::AssetServing (which serves from `assets.root` under `/assets/`),
+  # point Vite's `outDir` to `assets/build` and set:
+  # config.public_dir = Marten.settings.assets.root
+  # config.base_path = Marten.settings.assets.url
+  # config.build_dir = "build"
+end
 
 class ViteTag < Marten::Template::Tag::Base
   include Marten::Template::Tag::CanSplitSmartly
@@ -220,15 +375,57 @@ Marten::Template::Tag.register("vite", ViteTag)
 </html>
 ```
 
+> [!NOTE]
+> Unlike Kemal, Marten does not serve `./public` automatically — it serves collected assets from `Marten.settings.assets.root` at `Marten.settings.assets.url` when `Marten::Middleware::AssetServing` is enabled (or let Nginx/Caddy serve `public/build` in production).
+
 ### Athena (DI-friendly)
 
-Instantiate `Vite::Client` directly as a service without touching global state:
+Prefer instantiating `Vite::Client` directly instead of the global `Vite` module when using dependency injection, running isolated parallel tests, or serving multiple independent Vite builds from one binary.
+
+In `Athena::Framework`, register a thin service with `@[ADI::Register]` and inject it into controllers (serving `public/build` via Nginx/Caddy or a static file listener in production):
 
 ```crystal
-vite = Vite::Client.new do |c|
-  c.mode = Vite::Mode::Production
-  c.build_dir = "build"
+require "athena"
+require "mime"
+require "vite"
+
+@[ADI::Register]
+class ViteAssets
+  getter client : Vite::Client
+
+  def initialize
+    @client = Vite::Client.new do |config|
+      config.mode = ENV["ATHENA_ENV"]? == "prod" ? Vite::Mode::Production : Vite::Mode::Development
+      config.build_dir = "build"
+    end
+  end
+
+  delegate tags, asset_path, to: @client
 end
+
+@[ADI::Register]
+class HomeController < ATH::Controller
+  def initialize(@vite : ViteAssets)
+  end
+
+  @[ARTA::Get("/")]
+  def index : AHTTP::Response
+    html = <<-HTML
+      <!doctype html>
+      <html>
+        <head>#{@vite.tags("src/main.ts")}</head>
+        <body><div id="app"></div></body>
+      </html>
+      HTML
+
+    AHTTP::Response.new(
+      html,
+      headers: HTTP::Headers{"content-type" => MIME.from_extension(".html")}
+    )
+  end
+end
+
+ATH.run
 ```
 
 ## Development
