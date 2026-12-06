@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.1.0] - Unreleased
+## [0.1.0] - 2026-12-05
 
 ### Added
 - `Vite::Config` and `Vite::Mode` (`Auto`, `Development`, `Production`) with `hot` file detection, `base_path`, `build_dir`, and CDN `asset_host` support.
