@@ -252,7 +252,7 @@ end
 
 ### Opt-in Dev Reverse-Proxy Middleware (`require "vite/proxy"`)
 
-If you prefer serving Vite dev requests through your Crystal backend origin without CORS configuration, require `"vite/proxy"` and mount `Vite::DevProxy`:
+If you prefer serving Vite dev assets and HMR WebSockets through your Crystal backend origin without CORS configuration, require `"vite/proxy"` and mount `Vite::DevProxy`. It forwards matching HTTP dev paths (`/@vite/`, `/@react-refresh`, `/@fs/`, `/@id/`, `/node_modules/`) as well as Vite HMR WebSocket upgrades (`Sec-WebSocket-Protocol: vite-hmr`), while passing unrelated app routes and WebSockets through:
 
 ```crystal
 require "http/server"
@@ -264,6 +264,8 @@ server = HTTP::Server.new([Vite::DevProxy.new]) do |context|
   context.response.print(Vite.tags("src/main.ts"))
 end
 ```
+
+When proxying HMR WebSockets through your backend port (e.g., `3000`), set `server.hmr.clientPort: 3000` in `vite.config.js` so Vite's client connects to your backend origin.
 
 ## Configuration Options
 

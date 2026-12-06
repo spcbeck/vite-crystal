@@ -104,4 +104,124 @@ describe Vite::DevProxy do
       server.close
     end
   end
+
+  it "proxies Vite HMR WebSockets bidirectionally and negotiates vite-hmr protocol" do
+    mock_vite_ws = HTTP::WebSocketHandler.new(subprotocols: ["vite-hmr"]) do |ws, context|
+      ws.send("connected:#{context.request.resource}")
+      ws.on_message { |msg| ws.send("echo:#{msg}") }
+      ws.on_binary { |data| ws.send(data) }
+    end
+
+    with_http_server(mock_vite_ws) do |vite_url|
+      client = Vite::Client.new do |config|
+        config.mode = Vite::Mode::Development
+        config.dev_server_url = vite_url
+      end
+      proxy = Vite::DevProxy.new(client)
+
+      app_ws = HTTP::WebSocketHandler.new do |ws, context|
+        ws.send("app:#{context.request.path}")
+      end
+      server = HTTP::Server.new([proxy, app_ws]) do |context|
+        context.response.print("backend:#{context.request.path}")
+      end
+      address = server.bind_unused_port("127.0.0.1")
+      spawn { server.listen }
+      Fiber.yield
+
+      begin
+        # 1. Vite HMR WebSocket on root path `/?token=abc` with Sec-WebSocket-Protocol: vite-hmr
+        received = Channel(String | Bytes).new(4)
+        ws = HTTP::WebSocket.new(
+          "127.0.0.1",
+          "/?token=abc",
+          port: address.port,
+          headers: HTTP::Headers{"Sec-WebSocket-Protocol" => "vite-hmr"}
+        )
+        ws.on_message { |msg| received.send(msg) }
+        ws.on_binary { |data| received.send(data) }
+        spawn { ws.run }
+
+        received.receive.should eq("connected:/?token=abc")
+        ws.send("ping-hmr")
+        received.receive.should eq("echo:ping-hmr")
+        ws.send(Bytes[1, 2, 3])
+        received.receive.should eq(Bytes[1, 2, 3])
+        ws.close
+
+        # 2. WebSocket on configured prefix `/@vite/hmr` without subprotocol
+        prefix_msg = Channel(String).new(1)
+        prefix_ws = HTTP::WebSocket.new("127.0.0.1", "/@vite/hmr", port: address.port)
+        prefix_ws.on_message { |msg| prefix_msg.send(msg) }
+        spawn { prefix_ws.run }
+        prefix_msg.receive.should eq("connected:/@vite/hmr")
+        prefix_ws.close
+
+        # 3. Non-Vite app WebSocket passes through to backend handler
+        app_msg = Channel(String).new(1)
+        chat_ws = HTTP::WebSocket.new("127.0.0.1", "/ws/chat", port: address.port)
+        chat_ws.on_message { |msg| app_msg.send(msg) }
+        spawn { chat_ws.run }
+        app_msg.receive.should eq("app:/ws/chat")
+        chat_ws.close
+      ensure
+        server.close
+      end
+    end
+  end
+
+  it "passes WebSockets through in production and returns 502 when upstream WS is unreachable" do
+    prod_client = Vite::Client.new(Vite::Config.new(mode: Vite::Mode::Production))
+    prod_proxy = Vite::DevProxy.new(prod_client)
+    app_ws = HTTP::WebSocketHandler.new do |ws, context|
+      ws.send("app:#{context.request.path}")
+    end
+
+    prod_server = HTTP::Server.new([prod_proxy, app_ws])
+    prod_addr = prod_server.bind_unused_port("127.0.0.1")
+    spawn { prod_server.listen }
+    Fiber.yield
+
+    begin
+      msg_ch = Channel(String).new(1)
+      ws = HTTP::WebSocket.new(
+        "127.0.0.1",
+        "/?token=prod",
+        port: prod_addr.port,
+        headers: HTTP::Headers{"Sec-WebSocket-Protocol" => "vite-hmr"}
+      )
+      ws.on_message { |msg| msg_ch.send(msg) }
+      spawn { ws.run }
+      msg_ch.receive.should eq("app:/")
+      ws.close
+    ensure
+      prod_server.close
+    end
+
+    dev_client = Vite::Client.new do |config|
+      config.mode = Vite::Mode::Development
+      config.dev_server_url = "http://127.0.0.1:1"
+    end
+    dev_server = HTTP::Server.new([Vite::DevProxy.new(dev_client)])
+    dev_addr = dev_server.bind_unused_port("127.0.0.1")
+    spawn { dev_server.listen }
+    Fiber.yield
+
+    begin
+      res = HTTP::Client.get(
+        "http://127.0.0.1:#{dev_addr.port}/?token=fail",
+        headers: HTTP::Headers{
+          "Connection"             => "Upgrade",
+          "Upgrade"                => "websocket",
+          "Sec-WebSocket-Version"  => HTTP::WebSocket::Protocol::VERSION,
+          "Sec-WebSocket-Key"      => "dGhlIHNhbXBsZSBub25jZQ==",
+          "Sec-WebSocket-Protocol" => "vite-hmr",
+        }
+      )
+      res.status_code.should eq(502)
+      res.body.should contain("Vite dev server unreachable")
+    ensure
+      dev_server.close
+    end
+  end
 end

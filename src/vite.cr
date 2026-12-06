@@ -7,6 +7,10 @@ require "./vite/manifest"
 require "./vite/tag_builder"
 require "./vite/client"
 
+{% if flag?(:docs) %}
+  require "./vite/proxy"
+{% end %}
+
 # Framework-agnostic Vite backend integration for Crystal.
 #
 # ## Example
