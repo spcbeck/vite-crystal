@@ -33,10 +33,44 @@ Run `shards install`, then require `"vite"` in your application.
 
 ## Vite Configuration
 
-Configure Vite to emit `.vite/manifest.json` into your backend's public directory (e.g., `public/build`) and disable Vite's `publicDir` copying so your Crystal app owns `public/`.
+### Recommended: `vite-plugin-crystal`
+
+The official companion Vite plugin [`vite-plugin-crystal`](https://github.com/spcbeck/vite-plugin-crystal) ([npm](https://www.npmjs.com/package/vite-plugin-crystal)) configures `build.manifest`, `outDir` (`public/build`), `publicDir: false`, bundler `input`, `public/hot` lifecycle, template full-reload (`.ecr` / `.slang`), and optional SRI hashes with 1:1 defaults matching `vite-crystal`:
+
+```bash
+npm install -D vite-plugin-crystal
+```
+
+```ts
+// vite.config.ts
+import { defineConfig } from "vite";
+import crystal from "vite-plugin-crystal";
+
+export default defineConfig({
+  plugins: [
+    crystal({
+      input: ["src/main.ts"],
+      // sri: true, // optional: inject sha384 hashes into .vite/manifest.json
+    }),
+  ],
+  server: {
+    // Allow your backend origin to load ESM modules from Vite in dev
+    cors: {
+      origin: "http://localhost:3000",
+    },
+    watch: {
+      ignored: ["lib/"],
+    },
+  },
+});
+```
 
 > [!IMPORTANT]
-> Add `"lib/"` to `server.watch.ignored` in `vite.config.js`. Crystal's `shards install` creates symlinks inside `lib/` that can cause Vite's file watcher to loop or crash if not ignored.
+> Add `"lib/"` to `server.watch.ignored` in your Vite config. Crystal's `shards install` creates symlinks inside `lib/` that can cause Vite's file watcher to loop or crash if not ignored.
+
+### Manual Vite Configuration
+
+If you prefer zero Vite plugins, configure Vite manually to emit `.vite/manifest.json` into your backend's public directory (e.g., `public/build`) and disable Vite's `publicDir` copying so your Crystal app owns `public/`:
 
 ```js
 // vite.config.js
@@ -77,7 +111,7 @@ import "vite/modulepreload-polyfill";
 There are two common ways to switch between dev and production:
 
 1. **Explicit mode via `ENV` (simplest):** Pin `Vite::Mode::Development` locally and `Vite::Mode::Production` in production. In `Mode::Production`, `vite-crystal` never checks the filesystem for a `hot` file.
-2. **Automatic `public/hot` file (`Vite::Mode::Auto`, the default):** When `public/hot` exists on disk, `vite-crystal` enters dev mode and reads the Vite dev server URL from that file; when it doesn't exist, it serves from `.vite/manifest.json`. You can wire this up with a tiny Vite plugin:
+2. **Automatic `public/hot` file (`Vite::Mode::Auto`, the default):** When `public/hot` exists on disk, `vite-crystal` enters dev mode and reads the Vite dev server URL from that file; when it doesn't exist, it serves from `.vite/manifest.json`. [`vite-plugin-crystal`](https://www.npmjs.com/package/vite-plugin-crystal) handles this automatically out of the box, or you can wire it manually with a tiny inline Vite plugin:
 
 ```js
 // Optional: auto-manage public/hot while `vite` dev server is running
