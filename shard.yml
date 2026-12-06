@@ -1,0 +1,20 @@
+name: vite
+version: 0.1.0
+
+authors:
+  - Sean Beck <spbeck@gmail.com>
+
+description: |
+  Clean, idiomatic, framework-agnostic Vite backend integration for Crystal.
+
+repository: https://github.com/spcbeck/vite-crystal
+documentation: https://crystaldoc.info/github/spcbeck/vite-crystal
+
+crystal: '>= 1.21.0, < 2.0.0'
+
+license: MIT
+
+development_dependencies:
+  ameba:
+    github: crystal-ameba/ameba
+    version: ~> 1.7.0

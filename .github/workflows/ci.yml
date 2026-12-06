@@ -1,0 +1,44 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    continue-on-error: ${{ matrix.crystal == 'nightly' }}
+
+    strategy:
+      fail-fast: false
+      matrix:
+        crystal:
+          - "1.21"
+          - latest
+          - nightly
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Crystal
+        uses: crystal-lang/install-crystal@v1
+        with:
+          crystal: ${{ matrix.crystal }}
+
+      - name: Check formatting
+        if: matrix.crystal == 'latest'
+        run: crystal tool format --check
+
+      - name: Run specs
+        run: crystal spec --order=random
+
+      - name: Build documentation
+        if: matrix.crystal == 'latest'
+        run: crystal docs
+
+      - name: Run Ameba
+        if: matrix.crystal == 'latest'
+        uses: crystal-ameba/github-action@v1

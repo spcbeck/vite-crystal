@@ -1,0 +1,22 @@
+{
+  "src/a.js": {
+    "file": "assets/a-1111.js",
+    "name": "a",
+    "src": "src/a.js",
+    "isEntry": true,
+    "imports": ["_b-2222.js"],
+    "css": ["assets/a-1111.css"]
+  },
+  "_b-2222.js": {
+    "file": "assets/b-2222.js",
+    "name": "b",
+    "imports": ["src/a.js", "_c-3333.js"],
+    "css": ["assets/b-2222.css"]
+  },
+  "_c-3333.js": {
+    "file": "assets/c-3333.js",
+    "name": "c",
+    "imports": ["_b-2222.js"],
+    "css": ["assets/c-3333.css"]
+  }
+}

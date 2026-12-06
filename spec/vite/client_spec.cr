@@ -1,0 +1,251 @@
+require "../spec_helper"
+
+describe Vite::Client do
+  describe "dev vs prod mode and hot file detection" do
+    it "defaults to prod in Mode::Auto when hot file does not exist" do
+      with_temp_dir do |dir|
+        client = Vite::Client.new do |config|
+          config.public_dir = dir
+          config.manifest_path = fixture_path("vite8_manifest.json")
+        end
+
+        client.dev?.should be_false
+        client.asset_path("src/main.tsx").should eq("/build/assets/main-BRBmoGS9.js")
+      end
+    end
+
+    it "uses dev mode in Mode::Auto when hot file exists and reads its URL" do
+      with_temp_dir do |dir|
+        hot_path = File.join(dir, "hot")
+        File.write(hot_path, "http://127.0.0.1:5174/\n")
+
+        client = Vite::Client.new do |config|
+          config.public_dir = dir
+          config.manifest_path = fixture_path("vite8_manifest.json")
+        end
+
+        client.dev?.should be_true
+        client.dev_server_url.should eq("http://127.0.0.1:5174")
+        client.asset_path("src/main.tsx").should eq("http://127.0.0.1:5174/src/main.tsx")
+
+        # Removing the hot file switches back to production dynamically
+        File.delete(hot_path)
+        client.dev?.should be_false
+        client.asset_path("src/main.tsx").should eq("/build/assets/main-BRBmoGS9.js")
+      end
+    end
+
+    it "falls back to configured dev_server_url when hot file is empty" do
+      with_temp_dir do |dir|
+        File.write(File.join(dir, "hot"), "   \n")
+        client = Vite::Client.new do |config|
+          config.public_dir = dir
+          config.dev_server_url = "http://localhost:5179/"
+        end
+
+        client.dev?.should be_true
+        client.dev_server_url.should eq("http://localhost:5179")
+      end
+    end
+
+    it "ignores hot file in Mode::Production" do
+      with_temp_dir do |dir|
+        File.write(File.join(dir, "hot"), "http://localhost:5173")
+        client = Vite::Client.new do |config|
+          config.mode = Vite::Mode::Production
+          config.public_dir = dir
+          config.manifest_path = fixture_path("vite8_manifest.json")
+        end
+
+        client.dev?.should be_false
+        client.asset_path("src/main.tsx").should eq("/build/assets/main-BRBmoGS9.js")
+      end
+    end
+  end
+
+  describe "dev mode tags" do
+    it "emits react preamble, client, and JS/CSS entry tags without loading manifest" do
+      client = Vite::Client.new do |config|
+        config.mode = Vite::Mode::Development
+        config.manifest_path = "/nonexistent/should-not-read.json"
+        config.react = true
+        config.base_path = "/app/"
+      end
+
+      output = client.tags("src/main.tsx", "src/styles/app.css", "src/main.tsx", nonce: "xyz")
+      lines = output.split('\n')
+
+      output.should contain(%(<script type="module" nonce="xyz">\nimport RefreshRuntime from "http://localhost:5173/app/@react-refresh"))
+      lines.should contain(%(<script type="module" src="http://localhost:5173/app/@vite/client" nonce="xyz"></script>))
+      lines.should contain(%(<script type="module" src="http://localhost:5173/app/src/main.tsx" nonce="xyz"></script>))
+      lines.should contain(%(<link rel="stylesheet" href="http://localhost:5173/app/src/styles/app.css" nonce="xyz">))
+      output.scan("src/main.tsx").size.should eq(1)
+    end
+
+    it "supports granular dev helpers and empty production fallbacks" do
+      dev_client = Vite::Client.new(Vite::Config.new(mode: Vite::Mode::Development))
+      dev_client.client_tag.should eq(%(<script type="module" src="http://localhost:5173/@vite/client"></script>))
+      dev_client.react_refresh_tag.should contain("@react-refresh")
+      dev_client.stylesheet_tags("src/main.ts", "src/app.css").should eq(
+        %(<link rel="stylesheet" href="http://localhost:5173/src/app.css">)
+      )
+      dev_client.script_tags("src/main.ts", "src/app.css").should eq(
+        %(<script type="module" src="http://localhost:5173/src/main.ts"></script>)
+      )
+      dev_client.preload_tags("src/main.ts").should eq("")
+      dev_client.css_paths("src/main.ts", "src/app.css").should eq(["http://localhost:5173/src/app.css"])
+      dev_client.asset_paths("src/main.ts").should be_empty
+    end
+  end
+
+  describe "production mode tags and URLs" do
+    it "emits stylesheets, entry scripts, and modulepreloads in recommended order" do
+      client = Vite::Client.new do |config|
+        config.mode = Vite::Mode::Production
+        config.manifest_path = fixture_path("vite8_manifest.json")
+      end
+
+      output = client.tags("src/main.tsx", "src/admin.ts")
+      output.should eq(
+        [
+          %(<link rel="stylesheet" href="/build/assets/main-5UjPuW-k.css">),
+          %(<link rel="stylesheet" href="/build/assets/vendor-11aa22bb.css">),
+          %(<link rel="stylesheet" href="/build/assets/shared-ChJ_j-JJ.css">),
+          %(<link rel="stylesheet" href="/build/assets/admin-88ff99aa.css">),
+          %(<script type="module" src="/build/assets/main-BRBmoGS9.js"></script>),
+          %(<script type="module" src="/build/assets/admin-gkvgaI9m.js"></script>),
+          %(<link rel="modulepreload" href="/build/assets/vendor-C9x2k1aP.js">),
+          %(<link rel="modulepreload" href="/build/assets/shared-B7PI925R.js">),
+        ].join('\n')
+      )
+    end
+
+    it "supports CSS-only entrypoints in production without emitting a script tag" do
+      client = Vite::Client.new do |config|
+        config.mode = Vite::Mode::Production
+        config.manifest_path = fixture_path("css_entry_manifest.json")
+      end
+
+      client.tags("src/styles/app.css").should eq(
+        %(<link rel="stylesheet" href="/build/assets/app-1234abcd.css">)
+      )
+      client.script_tags("src/styles/app.css").should eq("")
+    end
+
+    it "respects asset_host, base_path, empty build_dir, and preload: false" do
+      client = Vite::Client.new do |config|
+        config.mode = Vite::Mode::Production
+        config.manifest_path = fixture_path("vite8_manifest.json")
+        config.asset_host = "https://cdn.example.com/"
+        config.base_path = "/app/"
+        config.build_dir = "build"
+        config.preload = false
+      end
+
+      client.asset_path("src/assets/hero.png").should eq("https://cdn.example.com/app/build/assets/hero-ab12cd34.png")
+      client.css_paths("src/main.tsx").first.should eq("https://cdn.example.com/app/build/assets/main-5UjPuW-k.css")
+      client.asset_paths("src/main.tsx").first.should eq("https://cdn.example.com/app/build/assets/logo-BuPIv-2h.svg")
+
+      output = client.tags("src/main.tsx")
+      output.should_not contain("modulepreload")
+      client.preload_tags("src/main.tsx").should contain(
+        %(<link rel="modulepreload" href="https://cdn.example.com/app/build/assets/shared-B7PI925R.js">)
+      )
+      client.client_tag.should eq("")
+      client.react_refresh_tag.should eq("")
+    end
+
+    it "streams directly to an IO without trailing newline and handles empty entries" do
+      client = Vite::Client.new do |config|
+        config.mode = Vite::Mode::Production
+        config.manifest_path = fixture_path("vite8_manifest.json")
+        config.build_dir = ""
+      end
+
+      io = IO::Memory.new
+      client.tags(io)
+      client.tags.should eq("")
+      client.css_paths.should be_empty
+      client.asset_paths.should be_empty
+      io.to_s.should eq("")
+
+      client.tags(io, "src/main.tsx", preload: false)
+      io.to_s.should contain(%(href="/assets/main-5UjPuW-k.css"))
+      io.to_s.ends_with?("\n").should be_false
+    end
+  end
+
+  describe "#reload!" do
+    it "reloads a changed manifest and preserves the previous manifest if reload fails" do
+      with_temp_dir do |dir|
+        manifest_file = File.join(dir, "manifest.json")
+        File.write(manifest_file, <<-JSON)
+          {
+            "src/main.ts": { "file": "assets/main-v1.js", "isEntry": true }
+          }
+          JSON
+
+        client = Vite::Client.new do |config|
+          config.mode = Vite::Mode::Production
+          config.manifest_path = manifest_file
+        end
+
+        client.asset_path("src/main.ts").should eq("/build/assets/main-v1.js")
+
+        File.write(manifest_file, "{corrupt json")
+        expect_raises(Vite::ManifestParseError) { client.reload! }
+        client.asset_path("src/main.ts").should eq("/build/assets/main-v1.js")
+
+        File.write(manifest_file, <<-JSON)
+          {
+            "src/main.ts": { "file": "assets/main-v2.js", "isEntry": true }
+          }
+          JSON
+
+        client.reload!
+        client.asset_path("src/main.ts").should eq("/build/assets/main-v2.js")
+      end
+    end
+  end
+
+  describe "#asset_path?" do
+    it "returns nil for missing entries in production and returns dev URL in dev mode" do
+      prod_client = Vite::Client.new do |config|
+        config.mode = Vite::Mode::Production
+        config.manifest_path = fixture_path("vite8_manifest.json")
+      end
+
+      prod_client.asset_path?("src/main.tsx").should eq("/build/assets/main-BRBmoGS9.js")
+      prod_client.asset_path?("src/missing.tsx").should be_nil
+
+      dev_client = Vite::Client.new do |config|
+        config.mode = Vite::Mode::Development
+      end
+
+      dev_client.asset_path?("src/any.tsx").should eq("http://localhost:5173/src/any.tsx")
+    end
+  end
+
+  describe "Vite module façade" do
+    it "configures and delegates safely" do
+      Vite::VERSION.should eq("0.1.0")
+
+      Vite.configure do |config|
+        config.mode = Vite::Mode::Production
+        config.manifest_path = fixture_path("vite8_manifest.json")
+      end
+
+      Vite.dev?.should be_false
+      Vite.asset_path("src/main.tsx").should eq("/build/assets/main-BRBmoGS9.js")
+      Vite.asset_path?("src/main.tsx").should eq("/build/assets/main-BRBmoGS9.js")
+      Vite.asset_path?("src/missing.tsx").should be_nil
+      Vite.tags("src/main.tsx").should contain("/build/assets/main-BRBmoGS9.js")
+      Vite.tags.should eq("")
+      Vite.stylesheet_tags("src/main.tsx").should contain("main-5UjPuW-k.css")
+      Vite.script_tags("src/main.tsx").should contain("main-BRBmoGS9.js")
+      Vite.preload_tags("src/main.tsx").should contain("shared-B7PI925R.js")
+      Vite.css_paths("src/main.tsx").size.should eq(3)
+      Vite.asset_paths("src/main.tsx").size.should eq(3)
+    end
+  end
+end

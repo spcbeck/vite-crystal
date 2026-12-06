@@ -1,0 +1,53 @@
+{
+  "_vendor-C9x2k1aP.js": {
+    "file": "assets/vendor-C9x2k1aP.js",
+    "name": "vendor",
+    "css": ["assets/vendor-11aa22bb.css"],
+    "assets": ["assets/font-99aa88bb.woff2"]
+  },
+  "_shared-B7PI925R.js": {
+    "file": "assets/shared-B7PI925R.js",
+    "name": "shared",
+    "imports": ["_vendor-C9x2k1aP.js"],
+    "css": ["assets/shared-ChJ_j-JJ.css"],
+    "assets": ["assets/texture-BvTte26A.svg"]
+  },
+  "src/lazy.ts": {
+    "file": "assets/lazy-B2H3sXNv.js",
+    "name": "lazy",
+    "src": "src/lazy.ts",
+    "isDynamicEntry": true,
+    "css": ["assets/lazy-44dd55ee.css"],
+    "assets": ["assets/lazy-img-7788.png"]
+  },
+  "src/main.tsx": {
+    "file": "assets/main-BRBmoGS9.js",
+    "name": "main",
+    "names": ["main.js"],
+    "src": "src/main.tsx",
+    "isEntry": true,
+    "imports": ["_shared-B7PI925R.js"],
+    "dynamicImports": ["src/lazy.ts"],
+    "css": ["assets/main-5UjPuW-k.css"],
+    "assets": ["assets/logo-BuPIv-2h.svg"]
+  },
+  "src/admin.ts": {
+    "file": "assets/admin-gkvgaI9m.js",
+    "name": "admin",
+    "src": "src/admin.ts",
+    "isEntry": true,
+    "imports": ["_shared-B7PI925R.js"],
+    "css": ["assets/admin-88ff99aa.css"]
+  },
+  "_worker_calc-D1a2b3c4.js": {
+    "file": "assets/calc-D1a2b3c4.js",
+    "name": "calc",
+    "src": "src/workers/calc.ts",
+    "isWorker": true,
+    "isWorkerEntry": true
+  },
+  "src/assets/hero.png": {
+    "file": "assets/hero-ab12cd34.png",
+    "src": "src/assets/hero.png"
+  }
+}

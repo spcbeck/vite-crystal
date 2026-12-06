@@ -1,0 +1,18 @@
+{
+  "src/styles/app.css": {
+    "file": "assets/app-1234abcd.css",
+    "name": "app",
+    "src": "src/styles/app.css",
+    "isEntry": true
+  },
+  "style.css": {
+    "file": "assets/style-5678ef90.css",
+    "src": "style.css"
+  },
+  "src/main.ts": {
+    "file": "assets/main-90abcdef.js",
+    "name": "main",
+    "src": "src/main.ts",
+    "isEntry": true
+  }
+}
