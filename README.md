@@ -35,7 +35,7 @@ Run `shards install`, then require `"vite"` in your application.
 
 ### Recommended: `vite-plugin-crystal`
 
-The official companion Vite plugin [`vite-plugin-crystal`](https://github.com/spcbeck/vite-plugin-crystal) ([npm](https://www.npmjs.com/package/vite-plugin-crystal)) configures `build.manifest`, `outDir` (`public/build`), `publicDir: false`, bundler `input`, `public/hot` lifecycle, template full-reload (`.ecr` / `.slang`), and optional SRI hashes with 1:1 defaults matching `vite-crystal`:
+The official companion Vite plugin [`vite-plugin-crystal`](https://github.com/spcbeck/vite-plugin-crystal) ([npm](https://www.npmjs.com/package/vite-plugin-crystal)) configures `build.manifest`, `outDir` (`public/build`), `publicDir: false`, bundler `input`, `public/hot` lifecycle, Crystal directory watcher ignores (`lib/`, `.shards/`, `bin/`), localhost dev CORS, live dev `origin` rewriting, template full-reload (`.ecr` / `.slang`), static `assets` globs, and optional SRI hashes with 1:1 defaults matching `vite-crystal`:
 
 ```bash
 npm install -D vite-plugin-crystal
@@ -47,30 +47,16 @@ import { defineConfig } from "vite";
 import crystal from "vite-plugin-crystal";
 
 export default defineConfig({
-  plugins: [
-    crystal({
-      input: ["src/main.ts"],
-      // sri: true, // optional: inject sha384 hashes into .vite/manifest.json
-    }),
-  ],
-  server: {
-    // Allow your backend origin to load ESM modules from Vite in dev
-    cors: {
-      origin: "http://localhost:3000",
-    },
-    watch: {
-      ignored: ["lib/"],
-    },
-  },
+  plugins: [crystal(["src/main.ts"])],
 });
 ```
-
-> [!IMPORTANT]
-> Add `"lib/"` to `server.watch.ignored` in your Vite config. Crystal's `shards install` creates symlinks inside `lib/` that can cause Vite's file watcher to loop or crash if not ignored.
 
 ### Manual Vite Configuration
 
 If you prefer zero Vite plugins, configure Vite manually to emit `.vite/manifest.json` into your backend's public directory (e.g., `public/build`) and disable Vite's `publicDir` copying so your Crystal app owns `public/`:
+
+> [!IMPORTANT]
+> Add `"lib/"` to `server.watch.ignored` when configuring Vite manually. Crystal's `shards install` creates symlinks inside `lib/` that can cause Vite's file watcher to loop or crash if not ignored (`vite-plugin-crystal` handles this automatically).
 
 ```js
 // vite.config.js
