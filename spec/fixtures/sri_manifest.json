@@ -1,0 +1,29 @@
+{
+  "_shared-ChJ_j-JJ.css": {
+    "file": "assets/shared-ChJ_j-JJ.css",
+    "src": "_shared-ChJ_j-JJ.css",
+    "integrity": "sha384-sharedcsshash"
+  },
+  "_shared-B7PI925R.js": {
+    "file": "assets/shared-B7PI925R.js",
+    "name": "shared",
+    "css": ["assets/shared-ChJ_j-JJ.css"],
+    "integrity": "sha384-sharedjshash"
+  },
+  "src/main.tsx": {
+    "file": "assets/main-BRBmoGS9.js",
+    "name": "main",
+    "src": "src/main.tsx",
+    "isEntry": true,
+    "imports": ["_shared-B7PI925R.js"],
+    "css": ["assets/main-5UjPuW-k.css"],
+    "integrity": "sha384-mainjshash"
+  },
+  "src/styles/app.css": {
+    "file": "assets/app-1234abcd.css",
+    "name": "app",
+    "src": "src/styles/app.css",
+    "isEntry": true,
+    "integrity": "sha384-appcsshash"
+  }
+}

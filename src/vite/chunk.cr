@@ -8,6 +8,7 @@ module Vite
     getter file : String
     getter src : String?
     getter name : String?
+    getter integrity : String?
     getter css : Array(String) = [] of String
     getter assets : Array(String) = [] of String
     getter imports : Array(String) = [] of String

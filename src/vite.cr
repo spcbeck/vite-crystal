@@ -25,10 +25,12 @@ module Vite
   @@client_lock = Sync::Mutex.new
 
   # Configures the default `Vite::Client` instance safely across threads.
-  def self.configure(& : Config ->) : Client
+  #
+  # Optionally accepts an embedded `manifest` to avoid reading from disk in production.
+  def self.configure(manifest : Manifest? = nil, & : Config ->) : Client
     config = Config.new
     yield config
-    new_client = Client.new(config)
+    new_client = Client.new(config, manifest: manifest)
     @@client_lock.synchronize { @@client.set(new_client, :release) }
     new_client
   end
@@ -76,6 +78,12 @@ module Vite
   # Reloads the manifest on the default client.
   def self.reload! : Nil
     client.reload!
+  end
+
+  # Returns the SHA-256 hex digest of the production manifest on the default client,
+  # or `nil` in dev mode.
+  def self.manifest_hash : String?
+    client.manifest_hash
   end
 
   # :ditto:
@@ -365,6 +373,21 @@ module Vite
     attributes : Hash(String, String)? = nil,
   ) : Nil
     client.preload_tags(io, entries, nonce: nonce, crossorigin: crossorigin, attributes: attributes)
+  end
+
+  # :ditto:
+  def self.preload_header(*, crossorigin : (String | Bool)? = nil) : String?
+    nil
+  end
+
+  # Formats an RFC 8288 HTTP `Link` preload header value for `entries` using the default client.
+  def self.preload_header(*entries : String, crossorigin : (String | Bool)? = nil) : String?
+    client.preload_header(entries, crossorigin: crossorigin)
+  end
+
+  # :ditto:
+  def self.preload_header(entries : Enumerable(String), crossorigin : (String | Bool)? = nil) : String?
+    client.preload_header(entries, crossorigin: crossorigin)
   end
 
   # Resolves the URL path for a single entrypoint or static asset using the default client.

@@ -1,3 +1,4 @@
+require "digest/sha256"
 require "json"
 
 module Vite
@@ -24,11 +25,13 @@ module Vite
     EMPTY_STRINGS = [] of String
 
     getter chunks : Hash(String, Chunk)
+    getter hash : String
     @resolved_entries : Hash(String, ResolvedEntry)
+    @integrity_by_file : Hash(String, String)
 
     # Creates a manifest from pre-parsed chunks, validates static `imports`
     # references, and precomputes resolved dependency lists for all entrypoints.
-    def initialize(@chunks : Hash(String, Chunk), source : String = "<memory>")
+    def initialize(@chunks : Hash(String, Chunk), source : String = "<memory>", hash : String? = nil)
       @chunks.each do |key, chunk|
         chunk.imports.each do |ref|
           unless @chunks.has_key?(ref)
@@ -38,9 +41,16 @@ module Vite
       end
 
       @resolved_entries = Hash(String, ResolvedEntry).new
+      @integrity_by_file = Hash(String, String).new
+
       @chunks.each do |key, chunk|
         @resolved_entries[key] = build_resolved_entry(key, chunk) if chunk.entry?
+        if integrity = chunk.integrity
+          @integrity_by_file[chunk.file] = integrity unless integrity.empty?
+        end
       end
+
+      @hash = hash || compute_chunks_hash(@chunks)
     end
 
     # Reads and parses a manifest file from disk.
@@ -59,7 +69,7 @@ module Vite
     # Raises `ManifestParseError` if the JSON is malformed or has dangling static `imports`.
     def self.from_json(json : String, source : String = "<string>") : Manifest
       chunks = Hash(String, Chunk).from_json(json)
-      new(chunks, source)
+      new(chunks, source, hash: Digest::SHA256.hexdigest(json))
     rescue ex : JSON::SerializableError | JSON::ParseException
       raise ManifestParseError.new(ex.message || "malformed JSON", source)
     end
@@ -87,6 +97,12 @@ module Vite
     # Returns `true` if `key` exists in the manifest.
     def has_key?(key : String) : Bool
       @chunks.has_key?(key)
+    end
+
+    # Returns the SRI `integrity` hash for an emitted output `file`, if present in the manifest.
+    def integrity_for_file(file : String) : String?
+      return if @integrity_by_file.empty?
+      @integrity_by_file[file]?
     end
 
     # :nodoc:
@@ -179,6 +195,22 @@ module Vite
       end
 
       files
+    end
+
+    private def compute_chunks_hash(chunks : Hash(String, Chunk)) : String
+      Digest::SHA256.hexdigest do |ctx|
+        chunks.keys.sort!.each do |key|
+          chunk = chunks[key]
+          ctx.update(key)
+          ctx.update("\0")
+          ctx.update(chunk.file)
+          if integrity = chunk.integrity
+            ctx.update("\0")
+            ctx.update(integrity)
+          end
+          ctx.update("\n")
+        end
+      end
     end
 
     private def build_resolved_entry(key : String, chunk : Chunk) : ResolvedEntry

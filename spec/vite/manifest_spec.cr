@@ -1,3 +1,4 @@
+require "digest/sha256"
 require "../spec_helper"
 
 describe Vite::Manifest do
@@ -155,6 +156,25 @@ describe Vite::Manifest do
       assets = manifest.asset_files("src/main.tsx")
       assets.clear
       manifest.asset_files("src/main.tsx").size.should eq(3)
+    end
+  end
+
+  describe "SRI integrity and manifest hash" do
+    it "indexes optional integrity hashes by output file" do
+      manifest = Vite::Manifest.from_file(fixture_path("sri_manifest.json"))
+
+      manifest.integrity_for_file("assets/main-BRBmoGS9.js").should eq("sha384-mainjshash")
+      manifest.integrity_for_file("assets/shared-B7PI925R.js").should eq("sha384-sharedjshash")
+      manifest.integrity_for_file("assets/shared-ChJ_j-JJ.css").should eq("sha384-sharedcsshash")
+      manifest.integrity_for_file("assets/app-1234abcd.css").should eq("sha384-appcsshash")
+      manifest.integrity_for_file("assets/missing.js").should be_nil
+    end
+
+    it "computes a deterministic SHA-256 hash from manifest JSON" do
+      raw = File.read(fixture_path("sri_manifest.json"))
+      manifest = Vite::Manifest.from_json(raw)
+
+      manifest.hash.should eq(Digest::SHA256.hexdigest(raw))
     end
   end
 end

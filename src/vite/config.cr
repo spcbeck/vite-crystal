@@ -32,6 +32,7 @@ module Vite
     property base_path : String
     property? react : Bool
     property? preload : Bool
+    property? integrity : Bool
     property crossorigin : (String | Bool)?
 
     def initialize(
@@ -45,6 +46,7 @@ module Vite
       @base_path : String = "",
       @react : Bool = false,
       @preload : Bool = true,
+      @integrity : Bool = true,
       @crossorigin : (String | Bool)? = nil,
     )
     end

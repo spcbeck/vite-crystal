@@ -242,16 +242,123 @@ describe Vite::Client do
     end
   end
 
+  describe "SRI integrity" do
+    it "emits integrity attributes on stylesheets, scripts, and preloads when present" do
+      client = Vite::Client.new do |config|
+        config.mode = Vite::Mode::Production
+        config.manifest_path = fixture_path("sri_manifest.json")
+      end
+
+      client.tags("src/main.tsx").should eq(
+        [
+          %(<link rel="stylesheet" href="/build/assets/main-5UjPuW-k.css">),
+          %(<link rel="stylesheet" href="/build/assets/shared-ChJ_j-JJ.css" integrity="sha384-sharedcsshash">),
+          %(<script type="module" src="/build/assets/main-BRBmoGS9.js" integrity="sha384-mainjshash"></script>),
+          %(<link rel="modulepreload" href="/build/assets/shared-B7PI925R.js" integrity="sha384-sharedjshash">),
+        ].join('\n')
+      )
+
+      client.tags("src/styles/app.css").should eq(
+        %(<link rel="stylesheet" href="/build/assets/app-1234abcd.css" integrity="sha384-appcsshash">)
+      )
+    end
+
+    it "omits integrity attributes when config.integrity is false" do
+      client = Vite::Client.new do |config|
+        config.mode = Vite::Mode::Production
+        config.manifest_path = fixture_path("sri_manifest.json")
+        config.integrity = false
+      end
+
+      client.tags("src/main.tsx").should_not contain("integrity=")
+    end
+  end
+
+  describe "embedded manifest and manifest_hash" do
+    it "operates purely in memory when passed a pre-parsed Manifest" do
+      embedded = Vite::Manifest.from_file(fixture_path("vite8_manifest.json"))
+      client = Vite::Client.new(manifest: embedded) do |config|
+        config.mode = Vite::Mode::Production
+        config.manifest_path = "/nonexistent/should-never-be-read.json"
+      end
+
+      client.asset_path("src/main.tsx").should eq("/build/assets/main-BRBmoGS9.js")
+      client.manifest_hash.should eq(embedded.hash)
+    end
+
+    it "returns nil for manifest_hash in dev mode and updates on reload!" do
+      dev_client = Vite::Client.new(Vite::Config.new(mode: Vite::Mode::Development))
+      dev_client.manifest_hash.should be_nil
+
+      with_temp_dir do |dir|
+        manifest_file = File.join(dir, "manifest.json")
+        File.write(manifest_file, %({"src/main.ts": {"file": "assets/main-v1.js", "isEntry": true}}))
+
+        client = Vite::Client.new do |config|
+          config.mode = Vite::Mode::Production
+          config.manifest_path = manifest_file
+        end
+
+        hash_v1 = client.manifest_hash
+        hash_v1.should_not be_nil
+
+        File.write(manifest_file, %({"src/main.ts": {"file": "assets/main-v2.js", "isEntry": true}}))
+        client.reload!
+        client.manifest_hash.should_not eq(hash_v1)
+      end
+    end
+  end
+
+  describe "#preload_header" do
+    it "returns nil in dev mode or when entries have no CSS or preloads" do
+      dev_client = Vite::Client.new(Vite::Config.new(mode: Vite::Mode::Development))
+      dev_client.preload_header("src/main.tsx").should be_nil
+
+      prod_client = Vite::Client.new do |config|
+        config.mode = Vite::Mode::Production
+        config.manifest_path = fixture_path("css_entry_manifest.json")
+      end
+      prod_client.preload_header.should be_nil
+      prod_client.preload_header("src/main.ts").should be_nil
+    end
+
+    it "formats RFC 8288 Link header entries with optional crossorigin and asset_host" do
+      client = Vite::Client.new do |config|
+        config.mode = Vite::Mode::Production
+        config.manifest_path = fixture_path("vite8_manifest.json")
+        config.asset_host = "https://cdn.example.com"
+        config.crossorigin = "anonymous"
+      end
+
+      header = client.preload_header("src/main.tsx", "src/admin.ts")
+      header.should eq(
+        [
+          "</build/assets/main-5UjPuW-k.css>; rel=preload; as=style; crossorigin=anonymous",
+          "</build/assets/vendor-11aa22bb.css>; rel=preload; as=style; crossorigin=anonymous",
+          "</build/assets/shared-ChJ_j-JJ.css>; rel=preload; as=style; crossorigin=anonymous",
+          "</build/assets/admin-88ff99aa.css>; rel=preload; as=style; crossorigin=anonymous",
+          "</build/assets/vendor-C9x2k1aP.js>; rel=modulepreload; as=script; crossorigin=anonymous",
+          "</build/assets/shared-B7PI925R.js>; rel=modulepreload; as=script; crossorigin=anonymous",
+        ].map { |item| item.sub("</build/", "<https://cdn.example.com/build/") }.join(", ")
+      )
+
+      bool_header = client.preload_header("src/main.tsx", crossorigin: true)
+      (bool_header || "").should contain("; rel=modulepreload; as=script; crossorigin")
+    end
+  end
+
   describe "Vite module façade" do
     it "configures and delegates safely" do
       Vite::VERSION.should eq("0.1.0")
 
-      Vite.configure do |config|
+      embedded = Vite::Manifest.from_file(fixture_path("vite8_manifest.json"))
+      Vite.configure(manifest: embedded) do |config|
         config.mode = Vite::Mode::Production
-        config.manifest_path = fixture_path("vite8_manifest.json")
+        config.manifest_path = "/nonexistent/not-read.json"
       end
 
       Vite.dev?.should be_false
+      Vite.manifest_hash.should eq(embedded.hash)
       Vite.asset_path("src/main.tsx").should eq("/build/assets/main-BRBmoGS9.js")
       Vite.asset_path?("src/main.tsx").should eq("/build/assets/main-BRBmoGS9.js")
       Vite.asset_path?("src/missing.tsx").should be_nil
@@ -260,6 +367,8 @@ describe Vite::Client do
       Vite.stylesheet_tags("src/main.tsx").should contain("main-5UjPuW-k.css")
       Vite.script_tags("src/main.tsx").should contain("main-BRBmoGS9.js")
       Vite.preload_tags("src/main.tsx").should contain("shared-B7PI925R.js")
+      (Vite.preload_header("src/main.tsx") || "").should contain("rel=modulepreload; as=script")
+      Vite.preload_header.should be_nil
       Vite.css_paths("src/main.tsx").size.should eq(3)
       Vite.asset_paths("src/main.tsx").size.should eq(3)
     end

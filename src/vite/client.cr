@@ -30,8 +30,9 @@ module Vite
     @dev_base_prefix : String
     @prod_url_prefix : String
 
-    def initialize(config : Config = Config.new)
+    def initialize(config : Config = Config.new, manifest : Manifest? = nil)
       @config = config.dup
+      @manifest = Atomic(Manifest?).new(manifest)
       @manifest_path = @config.resolved_manifest_path
       @hot_file = @config.resolved_hot_file
       @dev_server_url = @config.normalized_dev_server_url
@@ -54,10 +55,13 @@ module Vite
     end
 
     # Creates a new `Vite::Client` by yielding a fresh `Vite::Config`.
-    def self.new(& : Config ->) : self
+    #
+    # Optionally accepts a pre-parsed or embedded `manifest` (for example,
+    # compiled into a single binary via `Manifest.from_json({{ read_file(...) }})`).
+    def self.new(manifest : Manifest? = nil, & : Config ->) : self
       config = Config.new
       yield config
-      new(config)
+      new(config, manifest: manifest)
     end
 
     # Returns `true` when operating against a Vite dev server.
@@ -110,6 +114,12 @@ module Vite
     def reload! : Nil
       loaded = Manifest.from_file(@manifest_path)
       @manifest_lock.synchronize { @manifest.set(loaded, :release) }
+    end
+
+    # Returns the SHA-256 hex digest of the production manifest, or `nil` in dev mode.
+    def manifest_hash : String?
+      return unless resolve_dev_origin.nil?
+      manifest.hash
     end
 
     # Clears any cached manifest from memory.
@@ -437,16 +447,66 @@ module Vite
       return if entries.empty? || !resolve_dev_origin.nil?
 
       effective_crossorigin = crossorigin.nil? ? @config.crossorigin : crossorigin
+      current_manifest = manifest
       files = if entry = single_entry(entries)
-                manifest.resolved_entry(entry).preloads
+                current_manifest.resolved_entry(entry).preloads
               else
-                manifest.preload_files(deduplicate(entries))
+                current_manifest.preload_files(deduplicate(entries))
               end
 
       wrote = false
       files.each do |file|
         wrote = next_tag(io, wrote) do
-          TagBuilder.preload_tag_with_prefix(io, @prod_url_prefix, file, nonce, effective_crossorigin, attributes)
+          TagBuilder.preload_tag_with_prefix(
+            io,
+            @prod_url_prefix,
+            file,
+            nonce,
+            effective_crossorigin,
+            attributes,
+            integrity: resolve_integrity(current_manifest, file)
+          )
+        end
+      end
+    end
+
+    # :ditto:
+    def preload_header(*, crossorigin : (String | Bool)? = nil) : String?
+      nil
+    end
+
+    # Formats an RFC 8288 HTTP `Link` header value for preloading stylesheets (`rel=preload; as=style`)
+    # and statically imported JS chunks (`rel=modulepreload; as=script`) in production.
+    #
+    # Returns `nil` in dev mode or when `entries` have no stylesheets or preloads.
+    #
+    # ## Example
+    #
+    # ```
+    # if header = client.preload_header("src/main.tsx")
+    #   context.response.headers["Link"] = header
+    # end
+    # ```
+    def preload_header(*entries : String, crossorigin : (String | Bool)? = nil) : String?
+      preload_header(entries, crossorigin: crossorigin)
+    end
+
+    # :ditto:
+    def preload_header(entries : Enumerable(String), crossorigin : (String | Bool)? = nil) : String?
+      return if entries.empty? || !resolve_dev_origin.nil?
+
+      current_manifest = manifest
+      css_files, js_files = resolve_header_files(current_manifest, entries)
+      return if css_files.empty? && js_files.empty?
+
+      effective_crossorigin = crossorigin.nil? ? @config.crossorigin : crossorigin
+      String.build(256) do |io|
+        wrote = false
+        css_files.each do |file|
+          wrote = append_preload_link(io, wrote, file, "preload", "style", effective_crossorigin)
+        end
+        js_files.each do |file|
+          wrote = append_preload_link(io, wrote, file, "modulepreload", "script", effective_crossorigin)
         end
       end
     end
@@ -636,12 +696,21 @@ module Vite
       crossorigin : (String | Bool)?,
       attributes : Hash(String, String)?,
     ) : Nil
-      resolved = manifest.resolved_entry(entry)
+      current_manifest = manifest
+      resolved = current_manifest.resolved_entry(entry)
       wrote = false
 
       resolved.css.each do |file|
         wrote = next_tag(io, wrote) do
-          TagBuilder.stylesheet_tag_with_prefix(io, @prod_url_prefix, file, nonce, crossorigin, attributes)
+          TagBuilder.stylesheet_tag_with_prefix(
+            io,
+            @prod_url_prefix,
+            file,
+            nonce,
+            crossorigin,
+            attributes,
+            integrity: resolve_integrity(current_manifest, file)
+          )
         end
       end
 
@@ -653,7 +722,8 @@ module Vite
             resolved.chunk.file,
             nonce,
             crossorigin,
-            attributes
+            attributes,
+            integrity: resolve_integrity(current_manifest, resolved.chunk.file)
           )
         end
       end
@@ -661,7 +731,15 @@ module Vite
       if use_preload
         resolved.preloads.each do |file|
           wrote = next_tag(io, wrote) do
-            TagBuilder.preload_tag_with_prefix(io, @prod_url_prefix, file, nonce, crossorigin, attributes)
+            TagBuilder.preload_tag_with_prefix(
+              io,
+              @prod_url_prefix,
+              file,
+              nonce,
+              crossorigin,
+              attributes,
+              integrity: resolve_integrity(current_manifest, file)
+            )
           end
         end
       end
@@ -680,7 +758,15 @@ module Vite
 
       current_manifest.css_files(entries).each do |file|
         wrote = next_tag(io, wrote) do
-          TagBuilder.stylesheet_tag_with_prefix(io, @prod_url_prefix, file, nonce, crossorigin, attributes)
+          TagBuilder.stylesheet_tag_with_prefix(
+            io,
+            @prod_url_prefix,
+            file,
+            nonce,
+            crossorigin,
+            attributes,
+            integrity: resolve_integrity(current_manifest, file)
+          )
         end
       end
 
@@ -689,7 +775,15 @@ module Vite
       if use_preload
         current_manifest.preload_files(entries).each do |file|
           wrote = next_tag(io, wrote) do
-            TagBuilder.preload_tag_with_prefix(io, @prod_url_prefix, file, nonce, crossorigin, attributes)
+            TagBuilder.preload_tag_with_prefix(
+              io,
+              @prod_url_prefix,
+              file,
+              nonce,
+              crossorigin,
+              attributes,
+              integrity: resolve_integrity(current_manifest, file)
+            )
           end
         end
       end
@@ -702,16 +796,25 @@ module Vite
       crossorigin : (String | Bool)?,
       attributes : Hash(String, String)?,
     ) : Nil
+      current_manifest = manifest
       files = if entry = single_entry(entries)
-                manifest.resolved_entry(entry).css
+                current_manifest.resolved_entry(entry).css
               else
-                manifest.css_files(deduplicate(entries))
+                current_manifest.css_files(deduplicate(entries))
               end
 
       wrote = false
       files.each do |file|
         wrote = next_tag(io, wrote) do
-          TagBuilder.stylesheet_tag_with_prefix(io, @prod_url_prefix, file, nonce, crossorigin, attributes)
+          TagBuilder.stylesheet_tag_with_prefix(
+            io,
+            @prod_url_prefix,
+            file,
+            nonce,
+            crossorigin,
+            attributes,
+            integrity: resolve_integrity(current_manifest, file)
+          )
         end
       end
     end
@@ -727,7 +830,15 @@ module Vite
       if entry = single_entry(entries)
         chunk = current_manifest.resolved_entry(entry).chunk
         unless chunk.css_file?
-          TagBuilder.script_tag_with_prefix(io, @prod_url_prefix, chunk.file, nonce, crossorigin, attributes)
+          TagBuilder.script_tag_with_prefix(
+            io,
+            @prod_url_prefix,
+            chunk.file,
+            nonce,
+            crossorigin,
+            attributes,
+            integrity: resolve_integrity(current_manifest, chunk.file)
+          )
         end
       else
         emit_prod_entry_scripts(io, current_manifest, deduplicate(entries), nonce, crossorigin, attributes, false)
@@ -749,10 +860,58 @@ module Vite
         next if chunk.css_file? || !emitted.add?(chunk.file)
 
         wrote = next_tag(io, wrote) do
-          TagBuilder.script_tag_with_prefix(io, @prod_url_prefix, chunk.file, nonce, crossorigin, attributes)
+          TagBuilder.script_tag_with_prefix(
+            io,
+            @prod_url_prefix,
+            chunk.file,
+            nonce,
+            crossorigin,
+            attributes,
+            integrity: resolve_integrity(current_manifest, chunk.file)
+          )
         end
       end
       wrote
+    end
+
+    private def resolve_integrity(current_manifest : Manifest, file : String) : String?
+      return unless @config.integrity?
+      current_manifest.integrity_for_file(file)
+    end
+
+    private def resolve_header_files(
+      current_manifest : Manifest,
+      entries : Enumerable(String),
+    ) : {Array(String), Array(String)}
+      if entry = single_entry(entries)
+        resolved = current_manifest.resolved_entry(entry)
+        {resolved.css, resolved.preloads}
+      else
+        unique = deduplicate(entries)
+        return {Manifest::EMPTY_STRINGS, Manifest::EMPTY_STRINGS} if unique.empty?
+        {current_manifest.css_files(unique), current_manifest.preload_files(unique)}
+      end
+    end
+
+    private def append_preload_link(
+      io : IO,
+      wrote : Bool,
+      file : String,
+      rel : String,
+      as_type : String,
+      crossorigin : (String | Bool)?,
+    ) : Bool
+      io << ", " if wrote
+      io << '<' << @prod_url_prefix
+      io << (file.starts_with?('/') ? file.lstrip('/') : file)
+      io << ">; rel=" << rel << "; as=" << as_type
+      case crossorigin
+      when true
+        io << "; crossorigin"
+      when String
+        io << "; crossorigin=" << crossorigin unless crossorigin.empty?
+      end
+      true
     end
 
     private def next_tag(io : IO, wrote : Bool, & : IO ->) : Bool

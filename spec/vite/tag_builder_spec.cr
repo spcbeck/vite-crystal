@@ -11,20 +11,22 @@ describe Vite::TagBuilder do
   end
 
   describe "HTML escaping and attribute rendering" do
-    it "escapes URLs, nonces, crossorigin, and custom attributes" do
+    it "escapes URLs, integrity, nonces, crossorigin, and custom attributes" do
       html = String.build do |io|
         Vite::TagBuilder.script_tag(
           io,
           "/build/main.js?a=1&b=\"2\"",
           nonce: "n<1>",
           crossorigin: "use-credentials",
-          attributes: {"data-turbo-track" => "reload", "defer" => ""}
+          attributes: {"data-turbo-track" => "reload", "defer" => ""},
+          integrity: "sha384-abc&def"
         )
       end
 
       html.should eq(
         %(<script type="module" src="/build/main.js?a=1&amp;b=&quot;2&quot;" ) +
-        %(nonce="n&lt;1&gt;" crossorigin="use-credentials" data-turbo-track="reload" defer></script>)
+        %(integrity="sha384-abc&amp;def" nonce="n&lt;1&gt;" crossorigin="use-credentials" ) +
+        %(data-turbo-track="reload" defer></script>)
       )
     end
 

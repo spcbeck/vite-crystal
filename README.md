@@ -14,7 +14,8 @@ Clean, idiomatic, framework-agnostic [Vite](https://vite.dev/) backend integrati
 - **Vite-recommended production tag ordering:** Emits `<link rel="stylesheet">` (entry + transitive imports), `<script type="module">` (or `<link rel="stylesheet">` for CSS-only entrypoints), and `<link rel="modulepreload">` — deduplicated across multiple entrypoints and safe against circular import graphs.
 - **Dev server & `hot` file auto-detection:** `Vite::Mode::Auto` checks for `public/hot` dynamically (reading the dev server URL directly from it), or pin `Vite::Mode::Development` / `Vite::Mode::Production`.
 - **React Fast Refresh support:** Optional `@vitejs/plugin-react` preamble emitted before `@vite/client` in dev mode, or rendered standalone via `react_refresh_tag`.
-- **Concurrency-safe by design:** Manifest caching and reloading are guarded by `Sync::RWLock` for `Fiber::ExecutionContext::Parallel`, and `reload!` preserves the previous manifest if reloading fails.
+- **Concurrency-safe by design:** Manifest caching uses lock-free `Atomic` reads (`:acquire`/`:release`) under `Fiber::ExecutionContext::Parallel`, and `reload!` parses before acquiring the mutex so a failed reload preserves the live manifest.
+- **Security & single-binary ready:** Supports Subresource Integrity (`integrity`) hashes from plugins like `vite-plugin-manifest-sri`, embedded compile-time manifests (`Client.new(manifest: ...)`), `manifest_hash` (SHA-256), and RFC 8288 HTTP `Link` `preload_header`s.
 - **Flexible ergonomics:** Both a global `Vite.configure` / `Vite.tags` façade and instantiable `Vite::Client.new` for DI or multi-bundle setups, with `IO`-streaming overloads, CSP `nonce`, `crossorigin`, custom attributes, `base_path`, and CDN `asset_host`.
 
 ## Installation
@@ -204,7 +205,31 @@ Vite.asset_path("src/assets/logo.svg")
 
 ### Zero-Downtime Manifest Reload
 
-`Vite.reload!` reads and validates the new manifest from disk *before* acquiring the write lock, so concurrent readers under `Fiber::ExecutionContext::Parallel` keep serving the previous valid manifest if a reload fails.
+`Vite.reload!` reads and validates the new manifest from disk *before* acquiring the mutex, so concurrent readers under `Fiber::ExecutionContext::Parallel` keep serving the previous valid manifest if a reload fails.
+
+### Subresource Integrity (SRI)
+
+If your Vite build includes `"integrity"` hashes in `.vite/manifest.json` (e.g., via `vite-plugin-manifest-sri`), `vite-crystal` automatically emits `integrity="..."` attributes on production `<link rel="stylesheet">`, `<script type="module">`, and `<link rel="modulepreload">` tags (`config.integrity = false` disables this).
+
+### Embedded Single-Binary Manifests, `manifest_hash`, and HTTP `Link` Headers
+
+For single-binary deployments, embed `.vite/manifest.json` at compile time and pass it directly to `Vite::Client.new` or `Vite.configure`:
+
+```crystal
+manifest = Vite::Manifest.from_json({{ read_file("public/build/.vite/manifest.json") }})
+
+Vite.configure(manifest: manifest) do |config|
+  config.mode = Vite::Mode::Production
+end
+
+# SHA-256 hex digest of the manifest (useful for Inertia.js asset versioning)
+version = Vite.manifest_hash
+
+# Emit an RFC 8288 Link header for 103 Early Hints / HTTP response preloading
+if link = Vite.preload_header("src/main.tsx")
+  context.response.headers["Link"] = link
+end
+```
 
 ## Configuration Options
 
@@ -220,6 +245,7 @@ Vite.asset_path("src/assets/logo.svg")
 | `base_path`      | `""`                      | Optional Vite `base` subpath prefix for dev and prod URLs. |
 | `react`          | `false`                   | Automatically prepend the React Refresh preamble in dev `tags` calls. |
 | `preload`        | `true`                    | Emit `<link rel="modulepreload">` tags for statically imported chunks in production. |
+| `integrity`      | `true`                    | Emit SRI `integrity` attributes in production when present in the manifest. |
 | `crossorigin`    | `nil`                     | Default `crossorigin` attribute (`true`, `"anonymous"`, `"use-credentials"`, or `nil`). |
 
 ## API Overview
@@ -232,10 +258,11 @@ All helpers exist on both `Vite` (module façade) and `Vite::Client` (instance).
 - `stylesheet_tags(*entries, ...)`
 - `script_tags(*entries, ...)`
 - `preload_tags(*entries, ...)` *(prod only)*
+- `preload_header(*entries, crossorigin: nil)` *(prod only)*
 - `asset_path(entry)` / `asset_path?(entry)`
 - `css_paths(*entries)`
 - `asset_paths(*entries)`
-- `load_manifest!` / `reload!` / `manifest` / `dev?` / `dev_server_url`
+- `load_manifest!` / `reload!` / `manifest` / `manifest_hash` / `dev?` / `dev_server_url`
 
 ## Framework Integrations
 

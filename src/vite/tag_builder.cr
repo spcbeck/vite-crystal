@@ -19,11 +19,12 @@ module Vite
       nonce : String? = nil,
       crossorigin : (String | Bool)? = nil,
       attributes : Hash(String, String)? = nil,
+      integrity : String? = nil,
     ) : Nil
       io << %(<script type="module" src=")
       HTML.escape(src, io)
       io << '"'
-      write_extra_attributes(io, nonce, crossorigin, attributes)
+      write_extra_attributes(io, nonce, crossorigin, attributes, integrity)
       io << %(></script>)
     end
 
@@ -35,11 +36,12 @@ module Vite
       nonce : String? = nil,
       crossorigin : (String | Bool)? = nil,
       attributes : Hash(String, String)? = nil,
+      integrity : String? = nil,
     ) : Nil
       io << %(<script type="module" src=")
       write_prefixed_url(io, prefix, path)
       io << '"'
-      write_extra_attributes(io, nonce, crossorigin, attributes)
+      write_extra_attributes(io, nonce, crossorigin, attributes, integrity)
       io << %(></script>)
     end
 
@@ -50,8 +52,9 @@ module Vite
       nonce : String? = nil,
       crossorigin : (String | Bool)? = nil,
       attributes : Hash(String, String)? = nil,
+      integrity : String? = nil,
     ) : Nil
-      write_link_tag(io, "stylesheet", href, nonce, crossorigin, attributes)
+      write_link_tag(io, "stylesheet", href, nonce, crossorigin, attributes, integrity)
     end
 
     # :nodoc:
@@ -62,8 +65,9 @@ module Vite
       nonce : String? = nil,
       crossorigin : (String | Bool)? = nil,
       attributes : Hash(String, String)? = nil,
+      integrity : String? = nil,
     ) : Nil
-      write_link_tag_with_prefix(io, "stylesheet", prefix, path, nonce, crossorigin, attributes)
+      write_link_tag_with_prefix(io, "stylesheet", prefix, path, nonce, crossorigin, attributes, integrity)
     end
 
     # Writes a `<link rel="modulepreload">` tag to `io`.
@@ -73,8 +77,9 @@ module Vite
       nonce : String? = nil,
       crossorigin : (String | Bool)? = nil,
       attributes : Hash(String, String)? = nil,
+      integrity : String? = nil,
     ) : Nil
-      write_link_tag(io, "modulepreload", href, nonce, crossorigin, attributes)
+      write_link_tag(io, "modulepreload", href, nonce, crossorigin, attributes, integrity)
     end
 
     # :nodoc:
@@ -85,8 +90,9 @@ module Vite
       nonce : String? = nil,
       crossorigin : (String | Bool)? = nil,
       attributes : Hash(String, String)? = nil,
+      integrity : String? = nil,
     ) : Nil
-      write_link_tag_with_prefix(io, "modulepreload", prefix, path, nonce, crossorigin, attributes)
+      write_link_tag_with_prefix(io, "modulepreload", prefix, path, nonce, crossorigin, attributes, integrity)
     end
 
     # Writes the `@vitejs/plugin-react` Fast Refresh preamble `<script type="module">` to `io`.
@@ -118,11 +124,12 @@ module Vite
       nonce : String?,
       crossorigin : (String | Bool)?,
       attributes : Hash(String, String)?,
+      integrity : String?,
     ) : Nil
       io << %(<link rel=") << rel << %(" href=")
       HTML.escape(href, io)
       io << '"'
-      write_extra_attributes(io, nonce, crossorigin, attributes)
+      write_extra_attributes(io, nonce, crossorigin, attributes, integrity)
       io << '>'
     end
 
@@ -134,11 +141,12 @@ module Vite
       nonce : String?,
       crossorigin : (String | Bool)?,
       attributes : Hash(String, String)?,
+      integrity : String?,
     ) : Nil
       io << %(<link rel=") << rel << %(" href=")
       write_prefixed_url(io, prefix, path)
       io << '"'
-      write_extra_attributes(io, nonce, crossorigin, attributes)
+      write_extra_attributes(io, nonce, crossorigin, attributes, integrity)
       io << '>'
     end
 
@@ -161,7 +169,14 @@ module Vite
       nonce : String?,
       crossorigin : (String | Bool)?,
       attributes : Hash(String, String)?,
+      integrity : String? = nil,
     ) : Nil
+      if integrity && !integrity.empty?
+        io << %( integrity=")
+        HTML.escape(integrity, io)
+        io << '"'
+      end
+
       if nonce && !nonce.empty?
         io << %( nonce=")
         HTML.escape(nonce, io)
