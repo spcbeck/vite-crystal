@@ -5,6 +5,11 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.1] - 2026-12-05
+
+### Fixed
+- Broadened Crystal compatibility to `>= 1.16.0, < 2.0.0` by switching from `Sync::Mutex` (`require "sync"`) to prelude `Mutex` (which aliases `Sync::Mutex` on Crystal `1.21+`) and guarding Crystal `1.20+` WebSocket subprotocol and `1.21+` `Fiber::ExecutionContext::Parallel` spec APIs — resolving `crystaldoc.info` documentation builds on Crystal `1.16.3`.
+
 ## [0.4.0] - 2026-12-05
 
 ### Added

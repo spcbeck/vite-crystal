@@ -463,7 +463,7 @@ describe Vite::Client do
 
   describe "Vite module façade" do
     it "configures and delegates safely" do
-      Vite::VERSION.should eq("0.4.0")
+      Vite::VERSION.should eq("0.4.1")
 
       with_temp_dir do |dir|
         out_dir = File.join(dir, "build", "assets")

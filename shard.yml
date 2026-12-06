@@ -1,5 +1,5 @@
 name: vite
-version: 0.4.0
+version: 0.4.1
 
 authors:
   - Sean Beck <spbeck@gmail.com>
@@ -10,7 +10,7 @@ description: |
 repository: https://github.com/spcbeck/vite-crystal
 documentation: https://crystaldoc.info/github/spcbeck/vite-crystal
 
-crystal: '>= 1.21.0, < 2.0.0'
+crystal: '>= 1.16.0, < 2.0.0'
 
 license: MIT
 
