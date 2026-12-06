@@ -5,6 +5,21 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0] - 2026-12-05
+
+### Added
+- `Client#content` / `content?` and `Vite.content` / `content?` for safely reading compiled assets from disk (e.g. inline critical CSS/SVG) with path-traversal protection against `<public_dir>/<build_dir>`.
+- Per-tag-type default attribute options (`Config#script_attributes`, `style_attributes`, `preload_attributes`), merged with per-call `attributes` overrides.
+- Opt-in `Vite::DevProxy` (`require "vite/proxy"`) `HTTP::Handler` for proxying Vite dev-server requests through a Crystal backend without CORS setup.
+- `Config#resolved_out_dir` helper.
+
+### Changed
+- Replaced `Chunk#css_file?` string splitting with a zero-allocation byte-slice check ignoring `?query` and `#hash` fragments, bringing `Client#tags(io, single)` to `0.0 B/call`.
+- Hardened `hot` file parsing (takes first non-empty line and rejects non-HTTP(S) or control-character URLs) and `preload_header` (rejects CR/LF/`>` header injection).
+
+### Fixed
+- Fixed the `README.md` plain `HTTP::Server` example to pass `[static_handler]` with a block handler so it compiles cleanly on Crystal.
+
 ## [0.2.0] - 2026-12-05
 
 ### Added

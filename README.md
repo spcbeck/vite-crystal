@@ -26,7 +26,7 @@ Add `vite` to your `shard.yml`:
 dependencies:
   vite:
     github: spcbeck/vite-crystal
-    version: ~> 0.2.0
+    version: ~> 0.3.0
 ```
 
 Run `shards install`, then require `"vite"` in your application.
