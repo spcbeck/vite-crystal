@@ -349,7 +349,7 @@ describe Vite::Client do
 
   describe "Vite module façade" do
     it "configures and delegates safely" do
-      Vite::VERSION.should eq("0.1.0")
+      Vite::VERSION.should eq("0.2.0")
 
       embedded = Vite::Manifest.from_file(fixture_path("vite8_manifest.json"))
       Vite.configure(manifest: embedded) do |config|

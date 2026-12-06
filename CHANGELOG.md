@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0] - 2026-12-05
+
+### Added
+- Subresource Integrity (`integrity`) attribute emission on production stylesheets, entry scripts, and modulepreloads (`Chunk#integrity`, `Config#integrity?`, `Manifest#integrity_for_file`).
+- Embedded single-binary manifest support via `Vite::Client.new(manifest: ...)` and `Vite.configure(manifest: ...)`.
+- SHA-256 `Manifest#hash` and `Client#manifest_hash` / `Vite.manifest_hash`.
+- RFC 8288 HTTP `Link` `preload_header` helper on `Vite::Client` and `Vite`.
+- Non-raising `Client#asset_path?` / `Vite.asset_path?`, plus expanded `README.md` examples and framework integration guides.
+
+### Changed
+- Precomputed per-entry dependency graphs (`ResolvedEntry`) in `Vite::Manifest` at initialization time.
+- Switched `Vite::TagBuilder` to zero-allocation streaming `HTML.escape(str, io)` and `*_with_prefix` URL emission.
+- Replaced `Sync::RWLock` reads with lock-free `Atomic` (`:acquire`/`:release`) reads and `Sync::Mutex` writes in `Vite::Client` and `Vite`, plus single-entry fast paths.
+
 ## [0.1.0] - 2026-12-05
 
 ### Added
