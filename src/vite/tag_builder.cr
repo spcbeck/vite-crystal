@@ -2,7 +2,7 @@ require "html"
 require "json"
 
 module Vite
-  # Renders HTML tags for Vite dev and production assets directly to an `IO`.
+  # :nodoc:
   module TagBuilder
     CSS_EXTENSIONS = Set{".css", ".scss", ".sass", ".less", ".styl", ".stylus", ".pcss", ".postcss"}
 

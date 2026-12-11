@@ -22,9 +22,13 @@ module Vite
       preloads : Array(String),
       assets : Array(String)
 
+    # :nodoc:
     EMPTY_STRINGS = [] of String
 
+    # Parsed manifest chunks keyed by Vite entry/source key.
     getter chunks : Hash(String, Chunk)
+
+    # SHA-256 hex digest of the manifest content.
     getter hash : String
     @resolved_entries : Hash(String, ResolvedEntry)
     @integrity_by_file : Hash(String, String)

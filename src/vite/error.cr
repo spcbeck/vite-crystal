@@ -9,6 +9,7 @@ module Vite
 
   # Raised when the configured Vite manifest file cannot be found on disk.
   class ManifestNotFoundError < ManifestError
+    # Filesystem path that was checked.
     getter path : String
 
     def initialize(@path : String)
@@ -18,6 +19,7 @@ module Vite
 
   # Raised when a Vite manifest contains invalid JSON or broken chunk references.
   class ManifestParseError < ManifestError
+    # Source label or file path where the invalid manifest originated.
     getter source : String
 
     def initialize(message : String, @source : String = "<string>")
@@ -27,7 +29,10 @@ module Vite
 
   # Raised when a requested entrypoint or asset key is absent from the manifest.
   class EntryNotFoundError < Error
+    # Entrypoint key that failed to resolve.
     getter entry : String
+
+    # List of available keys present in the manifest.
     getter available_entries : Array(String)
 
     def initialize(@entry : String, @available_entries : Array(String))

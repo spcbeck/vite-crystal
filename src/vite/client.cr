@@ -32,6 +32,9 @@ module Vite
     @style_attributes : Hash(String, String)?
     @preload_attributes : Hash(String, String)?
 
+    # Creates a new `Vite::Client` from `config` (snapshotted on initialization).
+    #
+    # Optionally accepts a pre-parsed or embedded `manifest` to avoid disk I/O.
     def initialize(config : Config = Config.new, manifest : Manifest? = nil)
       @config = config.dup
       @manifest = Atomic(Manifest?).new(manifest)
@@ -133,7 +136,7 @@ module Vite
       @manifest_lock.synchronize { @manifest.set(nil, :release) }
     end
 
-    # :ditto:
+    # :nodoc:
     def tags(
       *,
       nonce : String? = nil,
@@ -171,7 +174,7 @@ module Vite
       end
     end
 
-    # :ditto:
+    # :nodoc:
     def tags(
       io : IO,
       *,
@@ -252,7 +255,7 @@ module Vite
       TagBuilder.react_refresh_tag(io, dev_url(origin, "@react-refresh"), nonce: nonce)
     end
 
-    # :ditto:
+    # :nodoc:
     def stylesheet_tags(
       *,
       nonce : String? = nil,
@@ -284,7 +287,7 @@ module Vite
       end
     end
 
-    # :ditto:
+    # :nodoc:
     def stylesheet_tags(
       io : IO,
       *,
@@ -323,7 +326,7 @@ module Vite
       end
     end
 
-    # :ditto:
+    # :nodoc:
     def script_tags(
       *,
       nonce : String? = nil,
@@ -353,7 +356,7 @@ module Vite
       String.build(128) { |io| script_tags(io, entries, nonce: nonce, crossorigin: crossorigin, attributes: attributes) }
     end
 
-    # :ditto:
+    # :nodoc:
     def script_tags(
       io : IO,
       *,
@@ -392,7 +395,7 @@ module Vite
       end
     end
 
-    # :ditto:
+    # :nodoc:
     def preload_tags(
       *,
       nonce : String? = nil,
@@ -422,7 +425,7 @@ module Vite
       String.build(128) { |io| preload_tags(io, entries, nonce: nonce, crossorigin: crossorigin, attributes: attributes) }
     end
 
-    # :ditto:
+    # :nodoc:
     def preload_tags(
       io : IO,
       *,
@@ -478,7 +481,7 @@ module Vite
       end
     end
 
-    # :ditto:
+    # :nodoc:
     def preload_header(*, crossorigin : (String | Bool)? = nil) : String?
       nil
     end
@@ -585,7 +588,7 @@ module Vite
       end
     end
 
-    # :ditto:
+    # :nodoc:
     def css_paths : Array(String)
       [] of String
     end
@@ -610,7 +613,7 @@ module Vite
       end
     end
 
-    # :ditto:
+    # :nodoc:
     def asset_paths : Array(String)
       [] of String
     end

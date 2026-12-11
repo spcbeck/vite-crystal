@@ -5,26 +5,44 @@ module Vite
   struct Chunk
     include JSON::Serializable
 
+    # Compiled output file path relative to Vite's build directory.
     getter file : String
+
+    # Original source file path, if emitted by Vite.
     getter src : String?
+
+    # Rollup chunk name, if present.
     getter name : String?
+
+    # Subresource Integrity hash (e.g., `"sha384-..."`), if emitted in the manifest.
     getter integrity : String?
+
+    # Direct CSS files imported by this chunk.
     getter css : Array(String) = [] of String
+
+    # Non-CSS static assets imported by this chunk.
     getter assets : Array(String) = [] of String
+
+    # Manifest keys of statically imported chunks.
     getter imports : Array(String) = [] of String
 
+    # Manifest keys of dynamically imported chunks.
     @[JSON::Field(key: "dynamicImports")]
     getter dynamic_imports : Array(String) = [] of String
 
+    # Returns `true` if this chunk is an application entrypoint.
     @[JSON::Field(key: "isEntry")]
     getter? entry : Bool = false
 
+    # Returns `true` if this chunk is a dynamic import entrypoint.
     @[JSON::Field(key: "isDynamicEntry")]
     getter? dynamic_entry : Bool = false
 
+    # Returns `true` if this chunk is a Web Worker bundle.
     @[JSON::Field(key: "isWorker")]
     getter? worker : Bool = false
 
+    # Returns `true` if this chunk is a Web Worker entrypoint.
     @[JSON::Field(key: "isWorkerEntry")]
     getter? worker_entry : Bool = false
 

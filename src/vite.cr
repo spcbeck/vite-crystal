@@ -10,16 +10,26 @@ require "./vite/client"
   require "./vite/proxy"
 {% end %}
 
-# Framework-agnostic Vite backend integration for Crystal.
+# Framework-agnostic [Vite](https://vite.dev/) backend integration for Crystal.
+#
+# Use the module-level helpers (`Vite.configure`, `Vite.tags`, `Vite.asset_path`)
+# for applications with a single Vite bundle, or instantiate `Vite::Client` directly
+# for dependency injection, isolated tests, or multiple bundles.
+#
+# Opt in to `require "vite/proxy"` to enable `Vite::DevProxy` when proxying the
+# Vite dev server and HMR WebSockets through your Crystal backend.
 #
 # ## Example
 #
 # ```
+# require "vite"
+#
 # Vite.configure do |cfg|
-#   cfg.mode = Vite::Mode::Production
+#   cfg.mode = ENV["APP_ENV"]? == "production" ? Vite::Mode::Production : Vite::Mode::Development
 #   cfg.build_dir = "build"
 # end
 #
+# # Emits dev scripts while Vite is running, or manifest CSS + script + modulepreload in production
 # Vite.tags("src/main.tsx")
 # Vite.asset_path("src/assets/logo.svg")
 # ```
@@ -89,7 +99,7 @@ module Vite
     client.manifest_hash
   end
 
-  # :ditto:
+  # :nodoc:
   def self.tags(
     *,
     nonce : String? = nil,
@@ -125,7 +135,7 @@ module Vite
     client.tags(entries, nonce: nonce, preload: preload, react: react, crossorigin: crossorigin, attributes: attributes)
   end
 
-  # :ditto:
+  # :nodoc:
   def self.tags(
     io : IO,
     *,
@@ -192,7 +202,7 @@ module Vite
     client.react_refresh_tag(io, nonce: nonce)
   end
 
-  # :ditto:
+  # :nodoc:
   def self.stylesheet_tags(
     *,
     nonce : String? = nil,
@@ -222,7 +232,7 @@ module Vite
     client.stylesheet_tags(entries, nonce: nonce, crossorigin: crossorigin, attributes: attributes)
   end
 
-  # :ditto:
+  # :nodoc:
   def self.stylesheet_tags(
     io : IO,
     *,
@@ -254,7 +264,7 @@ module Vite
     client.stylesheet_tags(io, entries, nonce: nonce, crossorigin: crossorigin, attributes: attributes)
   end
 
-  # :ditto:
+  # :nodoc:
   def self.script_tags(
     *,
     nonce : String? = nil,
@@ -284,7 +294,7 @@ module Vite
     client.script_tags(entries, nonce: nonce, crossorigin: crossorigin, attributes: attributes)
   end
 
-  # :ditto:
+  # :nodoc:
   def self.script_tags(
     io : IO,
     *,
@@ -316,7 +326,7 @@ module Vite
     client.script_tags(io, entries, nonce: nonce, crossorigin: crossorigin, attributes: attributes)
   end
 
-  # :ditto:
+  # :nodoc:
   def self.preload_tags(
     *,
     nonce : String? = nil,
@@ -346,7 +356,7 @@ module Vite
     client.preload_tags(entries, nonce: nonce, crossorigin: crossorigin, attributes: attributes)
   end
 
-  # :ditto:
+  # :nodoc:
   def self.preload_tags(
     io : IO,
     *,
@@ -378,7 +388,7 @@ module Vite
     client.preload_tags(io, entries, nonce: nonce, crossorigin: crossorigin, attributes: attributes)
   end
 
-  # :ditto:
+  # :nodoc:
   def self.preload_header(*, crossorigin : (String | Bool)? = nil) : String?
     nil
   end
@@ -420,7 +430,7 @@ module Vite
     client.content?(entry)
   end
 
-  # :ditto:
+  # :nodoc:
   def self.css_paths : Array(String)
     [] of String
   end
@@ -435,7 +445,7 @@ module Vite
     client.css_paths(entries)
   end
 
-  # :ditto:
+  # :nodoc:
   def self.asset_paths : Array(String)
     [] of String
   end
