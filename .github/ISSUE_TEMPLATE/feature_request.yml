@@ -1,0 +1,26 @@
+name: Feature Request
+description: Suggest an improvement or new capability for vite-crystal
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or Use Case
+      description: What workflow or integration challenge does this address?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Design
+      description: How should the API or configuration behave?
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives Considered
+      description: Workarounds or alternative approaches you evaluated.
+    validations:
+      required: false

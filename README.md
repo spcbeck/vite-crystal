@@ -532,6 +532,8 @@ ameba
 5. Push to the branch (`git push origin my-new-feature`)
 6. Create a new Pull Request
 
+Please read [CONTRIBUTING.md](CONTRIBUTING.md) and our [Code of Conduct](CODE_OF_CONDUCT.md), or start a conversation in [GitHub Discussions](https://github.com/spcbeck/vite-crystal/discussions).
+
 ## License
 
 MIT — see [LICENSE](LICENSE).
